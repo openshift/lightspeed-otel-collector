@@ -32,6 +32,7 @@ const (
 //	    tls:
 //	      ca_file: /etc/certs/trusted-ca/ca-bundle.crt
 //	    sending_queue:
+//	      enabled: true # optional: false removes the queue entirely
 //	      sizer: bytes
 //	      queue_size: 33554432
 //	      num_consumers: 1

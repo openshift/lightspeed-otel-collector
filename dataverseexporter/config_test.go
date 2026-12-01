@@ -196,3 +196,33 @@ func TestOmittedServiceIDFailsValidation(t *testing.T) {
 		t.Error("config without service_id must fail validation")
 	}
 }
+
+// TestSendingQueueEnabledFlag pins the configoptional behavior clarified in
+// the spec PR #136 discussion: `enabled` is consumed by Optional.Unmarshal
+// (the queuebatch struct has no such field). `enabled: false` removes the
+// queue entirely; `enabled: true` keeps it.
+func TestSendingQueueEnabledFlag(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+		want    bool
+	}{
+		{"enabled true keeps queue", true, true},
+		{"enabled false removes queue", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cm := confmap.NewFromStringMap(map[string]any{
+				"endpoint":      "https://ingress.example.com/upload",
+				"service_id":    "ols",
+				"sending_queue": map[string]any{"enabled": tc.enabled, "queue_size": 100},
+			})
+			cfg := createDefaultConfig().(*Config)
+			if err := cm.Unmarshal(cfg); err != nil {
+				t.Fatalf("Unmarshal() = %v, want nil", err)
+			}
+			if got := cfg.QueueConfig.HasValue(); got != tc.want {
+				t.Errorf("sending_queue present after decode = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
