@@ -1,6 +1,6 @@
 module github.com/openshift/lightspeed-otel-collector/test/e2e
 
-go 1.26.5
+go 1.26.10
 
 require (
 	github.com/jackc/pgx/v5 v5.10.0
