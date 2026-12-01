@@ -1,0 +1,57 @@
+package dataverseexporter
+
+import (
+	"context"
+	"fmt"
+
+	"go.opentelemetry.io/collector/component"
+	"go.opentelemetry.io/collector/exporter"
+	"go.opentelemetry.io/collector/exporter/exporterhelper"
+)
+
+func NewFactory() exporter.Factory {
+	return exporter.NewFactory(
+		Type,
+		createDefaultConfig,
+		exporter.WithTraces(createTracesExporter, component.StabilityLevelDevelopment),
+	)
+}
+
+func createTracesExporter(ctx context.Context, set exporter.Settings, cfg component.Config) (exporter.Traces, error) {
+	dcfg := cfg.(*Config)
+	return newTracesExporter(ctx, set, dcfg)
+}
+
+// newTracesExporter wires the push function into exporterhelper: stock
+// queue, batching, and retry.
+func newTracesExporter(ctx context.Context, set exporter.Settings, dcfg *Config) (exporter.Traces, error) {
+	tel, err := newTelemetry(set.TelemetrySettings)
+	if err != nil {
+		return nil, fmt.Errorf("registering telemetry: %w", err)
+	}
+	e := &dataverseExporter{
+		config:    dcfg,
+		logger:    set.Logger,
+		telemetry: tel,
+	}
+	inner, err := exporterhelper.NewTraces(ctx, helperSet(set), dcfg,
+		e.consumeTraces,
+		exporterhelper.WithRetry(dcfg.RetryConfig), exporterhelper.WithQueue(dcfg.QueueConfig),
+	)
+	if err != nil {
+		return nil, err
+	}
+	// Fan-out isolation: queue-full errors are dropped here instead of
+	// surfacing to the receiver, which would make the producer retry and
+	// duplicate the batch for every other trace consumer.
+	return newQueueFullWrapper(inner, set.Logger, tel), nil
+}
+
+// helperSet copies set with a logger that filters exporterhelper's
+// unbounded per-refusal error log for full queues; the wrapper's own
+// rate-limited warn (via set.Logger) stays visible.
+func helperSet(set exporter.Settings) exporter.Settings {
+	helper := set
+	helper.Logger = newQueueFullFilterLogger(set.Logger)
+	return helper
+}
