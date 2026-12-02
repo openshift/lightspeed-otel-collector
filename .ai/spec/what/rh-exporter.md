@@ -1,4 +1,4 @@
-# Dataverse Exporter
+# RH Exporter
 
 [PLANNED: OLS-4493] Custom OTel Collector exporter that batches selected
 Agentic OTLP traces in memory and uploads them to the Red Hat ingress service
@@ -11,8 +11,8 @@ in the `openshift/ols` workspace repo; the decision is its ADR 0052.
 
 ### Component
 
-1. The exporter is a Go module `dataverseexporter/` in this repository,
-   registered in `builder-config.yaml`. Its component type is `dataverse`. It
+1. The exporter is a Go module `rhexporter/` in this repository,
+   registered in `builder-config.yaml`. Its component type is `rhexporter` (OTel component types cannot contain hyphens). It
    supports the traces signal only.
 2. The exporter receives traces only from `traces/data_collection`. Resource
    selection by `routing/data_collection` is unchanged; see
@@ -25,7 +25,7 @@ in the `openshift/ols` workspace repo; the decision is its ADR 0052.
 5. The reference configuration is:
 
    ```yaml
-   dataverse:
+   rhexporter:
      endpoint: https://console.redhat.com/api/ingress/v1/upload
      timeout: 60s
      tls:

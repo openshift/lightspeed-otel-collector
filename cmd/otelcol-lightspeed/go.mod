@@ -12,6 +12,7 @@ require (
 	github.com/openshift/lightspeed-otel-collector/extension/httpsmetrics v0.0.0
 	github.com/openshift/lightspeed-otel-collector/extension/postgresadmin v0.0.0
 	github.com/openshift/lightspeed-otel-collector/postgresexporter v0.0.0
+	github.com/openshift/lightspeed-otel-collector/rhexporter v0.0.0
 	go.opentelemetry.io/collector/component v1.65.0
 	go.opentelemetry.io/collector/confmap v1.65.0
 	go.opentelemetry.io/collector/confmap/provider/envprovider v1.65.0
@@ -231,3 +232,5 @@ replace github.com/openshift/lightspeed-otel-collector/extension/postgresadmin v
 replace github.com/openshift/lightspeed-otel-collector/extension/httpsmetrics v0.0.0 => ../../extension/httpsmetrics
 
 replace github.com/openshift/lightspeed-otel-collector/postgresexporter v0.0.0 => ../../postgresexporter
+
+replace github.com/openshift/lightspeed-otel-collector/rhexporter v0.0.0 => ../../rhexporter

@@ -11,6 +11,7 @@ WORKDIR /workspace
 # don't invalidate the download layer.
 COPY cmd/otelcol-lightspeed/go.mod cmd/otelcol-lightspeed/go.sum cmd/otelcol-lightspeed/
 COPY postgresexporter/go.mod postgresexporter/go.sum postgresexporter/
+COPY rhexporter/go.mod rhexporter/go.sum rhexporter/
 COPY extension/postgresadmin/go.mod extension/postgresadmin/go.sum extension/postgresadmin/
 COPY extension/httpsmetrics/go.mod extension/httpsmetrics/go.sum extension/httpsmetrics/
 RUN cd cmd/otelcol-lightspeed && go mod download
@@ -18,6 +19,7 @@ RUN cd cmd/otelcol-lightspeed && go mod download
 # Copy source.
 COPY cmd/ cmd/
 COPY postgresexporter/ postgresexporter/
+COPY rhexporter/ rhexporter/
 COPY extension/ extension/
 
 USER root
