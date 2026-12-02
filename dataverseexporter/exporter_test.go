@@ -150,14 +150,14 @@ func TestOversizedBatchNotCountedAsSent(t *testing.T) {
 
 	reader := sdkmetric.NewManualReader()
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	t.Cleanup(func() { mp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
 	set := exportertest.NewNopSettings(Type)
-	set.TelemetrySettings.MeterProvider = mp
+	set.MeterProvider = mp
 
 	exp, err := newTracesExporter(context.Background(), set, dcfg)
 	require.NoError(t, err)
 	require.NoError(t, exp.Start(context.Background(), componenttest.NewNopHost()))
-	t.Cleanup(func() { exp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = exp.Shutdown(context.Background()) })
 
 	err = exp.ConsumeTraces(context.Background(), testTraces())
 	require.Error(t, err, "the permanent error surfaces to the caller")
@@ -184,7 +184,7 @@ func TestQueueFlushTimeoutCoversQuietClusters(t *testing.T) {
 	exp, err := newTracesExporter(context.Background(), set, dcfg)
 	require.NoError(t, err)
 	require.NoError(t, exp.Start(context.Background(), componenttest.NewNopHost()))
-	t.Cleanup(func() { exp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = exp.Shutdown(context.Background()) })
 
 	require.NoError(t, exp.ConsumeTraces(context.Background(), testTraces()))
 
@@ -249,14 +249,14 @@ func TestStandardHelperMetricsStillFlow(t *testing.T) {
 
 	reader := sdkmetric.NewManualReader()
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	t.Cleanup(func() { mp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
 	set := exportertest.NewNopSettings(Type)
-	set.TelemetrySettings.MeterProvider = mp
+	set.MeterProvider = mp
 
 	exp, err := newTracesExporter(context.Background(), set, dcfg)
 	require.NoError(t, err)
 	require.NoError(t, exp.Start(context.Background(), componenttest.NewNopHost()))
-	t.Cleanup(func() { exp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = exp.Shutdown(context.Background()) })
 
 	require.NoError(t, exp.ConsumeTraces(context.Background(), testTraces()))
 	require.Equal(t, int64(1), metricByName(t, reader, "otelcol_exporter_sent_spans"),

@@ -46,7 +46,7 @@ func newObservedTelemetry(t *testing.T) (*telemetry, *sdkmetric.ManualReader) {
 	t.Helper()
 	reader := sdkmetric.NewManualReader()
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	t.Cleanup(func() { mp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
 	ts := componenttest.NewNopTelemetrySettings()
 	ts.MeterProvider = mp
 	tel, err := newTelemetry(ts)
@@ -166,14 +166,14 @@ func TestQueueFullErrorIsSwallowedEndToEnd(t *testing.T) {
 
 	reader := sdkmetric.NewManualReader()
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	t.Cleanup(func() { mp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
 
 	set := exportertest.NewNopSettings(Type)
-	set.TelemetrySettings.MeterProvider = mp
+	set.MeterProvider = mp
 	exp, err := newTracesExporter(context.Background(), set, dcfg)
 	require.NoError(t, err)
 	require.NoError(t, exp.Start(context.Background(), componenttest.NewNopHost()))
-	t.Cleanup(func() { exp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = exp.Shutdown(context.Background()) })
 
 	// Pump until the queue is full (observable via the queue_full drop
 	// counter) and verify the swallowed error looks like success to callers.
@@ -245,13 +245,13 @@ func TestQueueFullDoesNotFloodHelperLogs(t *testing.T) {
 
 	reader := sdkmetric.NewManualReader()
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	t.Cleanup(func() { mp.Shutdown(context.Background()) })
-	set.TelemetrySettings.MeterProvider = mp
+	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
+	set.MeterProvider = mp
 
 	exp, err := newTracesExporter(context.Background(), set, dcfg)
 	require.NoError(t, err)
 	require.NoError(t, exp.Start(context.Background(), componenttest.NewNopHost()))
-	t.Cleanup(func() { exp.Shutdown(context.Background()) })
+	t.Cleanup(func() { _ = exp.Shutdown(context.Background()) })
 
 	// Pump well past saturation so many refusals are logged by the helper.
 	saturated := false

@@ -65,7 +65,7 @@ func readTarMember(t *testing.T, raw []byte) (name string, content []byte) {
 	if err != nil {
 		t.Fatalf("gzip: %v", err)
 	}
-	defer gz.Close()
+	defer func() { _ = gz.Close() }()
 	tr := tar.NewReader(gz)
 	hdr, err := tr.Next()
 	if err != nil {
