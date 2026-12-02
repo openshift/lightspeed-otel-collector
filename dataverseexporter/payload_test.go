@@ -6,21 +6,57 @@ import (
 	"compress/gzip"
 	"errors"
 	"io"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"go.opentelemetry.io/collector/pdata/ptrace"
 )
 
 func testTraces() ptrace.Traces {
+	return testTracesN(1)
+}
+
+// testTracesN builds an n-span batch (one resource, one scope).
+func testTracesN(n int) ptrace.Traces {
 	td := ptrace.NewTraces()
 	rs := td.ResourceSpans().AppendEmpty()
 	rs.Resource().Attributes().PutStr("service.name", "lightspeed-agentic-sandbox")
-	span := rs.ScopeSpans().AppendEmpty().Spans().AppendEmpty()
-	span.SetName("execute_tool")
-	span.SetTraceID([16]byte{1})
-	span.SetSpanID([8]byte{2})
+	spans := rs.ScopeSpans().AppendEmpty().Spans()
+	for i := 0; i < n; i++ {
+		span := spans.AppendEmpty()
+		span.SetName("execute_tool")
+		span.SetTraceID([16]byte{1})
+		span.SetSpanID([8]byte{byte(i + 1)})
+	}
 	return td
+}
+
+// memberNameRe pins the exact AC 3 / spec rule 7 member name format:
+// <prefix>traces-<UTC yyyy-mm-ddThh-mm-ss.mmm>-<8 hex>.json
+var memberNameRe = regexp.MustCompile(
+	`^traces-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}-[0-9a-f]{8}\.json$`)
+
+// assertMemberName validates the member name against memberNameRe and
+// checks the timestamp segment parses as the specified UTC layout.
+func assertMemberName(t *testing.T, prefix, name string) {
+	t.Helper()
+	if !strings.HasPrefix(name, prefix) {
+		t.Fatalf("member name %q lacks prefix %q", name, prefix)
+	}
+	rest := name[len(prefix):]
+	if !memberNameRe.MatchString(rest) {
+		t.Fatalf("member name %q does not match <prefix>traces-<UTC yyyy-mm-ddThh-mm-ss.mmm>-<8 hex>.json", name)
+	}
+	ts := rest[len("traces-") : len("traces-")+len("2006-01-02T15-04-05.000")]
+	stamp, err := time.Parse("2006-01-02T15-04-05.000", ts)
+	if err != nil {
+		t.Fatalf("timestamp segment %q does not parse: %v", ts, err)
+	}
+	if now := time.Now().UTC(); stamp.After(now.Add(time.Minute)) || stamp.Before(now.Add(-time.Hour)) {
+		t.Fatalf("timestamp segment %q is not a plausible UTC time (parsed %v)", ts, stamp)
+	}
 }
 
 func readTarMember(t *testing.T, raw []byte) (name string, content []byte) {
@@ -65,12 +101,7 @@ func TestBuildPayload(t *testing.T) {
 	if !bytes.Equal(content, want) {
 		t.Errorf("member content mismatch:\n got: %s\nwant: %s", content, want)
 	}
-	const wantPrefix, wantSuffix = "agentic-v1/traces-", ".json"
-	if len(gotName) < len(wantPrefix)+len(wantSuffix) ||
-		gotName[:len(wantPrefix)] != wantPrefix ||
-		gotName[len(gotName)-len(wantSuffix):] != wantSuffix {
-		t.Errorf("member name = %q, want %s<timestamp>-<seq>%s", gotName, wantPrefix, wantSuffix)
-	}
+	assertMemberName(t, "agentic-v1/", gotName)
 }
 
 func TestBuildPayloadMemberNameUniqueness(t *testing.T) {
@@ -108,12 +139,7 @@ func TestBuildPayloadEmptyTraces(t *testing.T) {
 	if !bytes.Equal(content, want) {
 		t.Errorf("member content mismatch:\n got: %s\nwant: %s", content, want)
 	}
-	const wantPrefix, wantSuffix = "traces-", ".json"
-	if len(gotName) < len(wantPrefix)+len(wantSuffix) ||
-		gotName[:len(wantPrefix)] != wantPrefix ||
-		gotName[len(gotName)-len(wantSuffix):] != wantSuffix {
-		t.Errorf("member name = %q, want %s<timestamp>-<seq>%s", gotName, wantPrefix, wantSuffix)
-	}
+	assertMemberName(t, "", gotName)
 }
 
 func TestBuildPayloadCompressibleBatch(t *testing.T) {

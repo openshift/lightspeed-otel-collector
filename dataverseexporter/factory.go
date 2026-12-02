@@ -36,6 +36,11 @@ func newTracesExporter(ctx context.Context, set exporter.Settings, dcfg *Config)
 	}
 	inner, err := exporterhelper.NewTraces(ctx, helperSet(set), dcfg,
 		e.consumeTraces,
+		// Wire the configured timeout into the helper so the `timeout` key
+		// is not inert behind the helper's 5 s default. OLS-5033 may revisit
+		// this (0, letting the HTTP client's timeout govern each request
+		// including a 401 retry, as otlphttpexporter does) when uploads land.
+		exporterhelper.WithTimeout(exporterhelper.TimeoutConfig{Timeout: dcfg.Timeout}),
 		exporterhelper.WithRetry(dcfg.RetryConfig), exporterhelper.WithQueue(dcfg.QueueConfig),
 	)
 	if err != nil {

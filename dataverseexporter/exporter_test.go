@@ -259,4 +259,6 @@ func TestStandardHelperMetricsStillFlow(t *testing.T) {
 	t.Cleanup(func() { exp.Shutdown(context.Background()) })
 
 	require.NoError(t, exp.ConsumeTraces(context.Background(), testTraces()))
+	require.Equal(t, int64(1), metricByName(t, reader, "otelcol_exporter_sent_spans"),
+		"spec rule 25: the helper's sent-span metric must flow")
 }

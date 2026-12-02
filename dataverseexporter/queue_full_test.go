@@ -85,7 +85,7 @@ func droppedForReason(t *testing.T, reader *sdkmetric.ManualReader, reason strin
 
 func TestWrapperSwallowsQueueFullAndCountsDrop(t *testing.T) {
 	tel, reader := newObservedTelemetry(t)
-	td := testTraces() // 1 span
+	td := testTracesN(3) // multi-span: catches batch-vs-span count mix-ups
 	innerErr := fmt.Errorf("wrap: %w", exporterhelper.ErrQueueIsFull)
 	inner := &stubTraces{consume: func(context.Context, ptrace.Traces) error { return innerErr }}
 	w := newQueueFullWrapper(inner, zap.NewNop(), tel)
@@ -94,7 +94,7 @@ func TestWrapperSwallowsQueueFullAndCountsDrop(t *testing.T) {
 
 	batches, spans := droppedForReason(t, reader, "queue_full")
 	require.Equal(t, int64(1), batches, "queue_full drop batch counter")
-	require.Equal(t, int64(1), spans, "queue_full drop span counter")
+	require.Equal(t, int64(3), spans, "queue_full drop span counter")
 }
 
 func TestWrapperPassesPlainErrorThrough(t *testing.T) {

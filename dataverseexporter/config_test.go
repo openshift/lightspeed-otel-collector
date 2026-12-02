@@ -54,6 +54,10 @@ func TestDefaultConfig(t *testing.T) {
 	if q.NumConsumers != 1 {
 		t.Errorf("sending_queue.num_consumers = %d, want 1", q.NumConsumers)
 	}
+	if q.BlockOnOverflow {
+		t.Error("sending_queue.block_on_overflow must default to false: " +
+			"the queue-full fan-out isolation relies on a non-blocking overflow")
+	}
 	if !q.Batch.HasValue() {
 		t.Fatal("sending_queue.batch must be present by default")
 	}
