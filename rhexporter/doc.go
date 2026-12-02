@@ -3,10 +3,12 @@
 // one OTLP JSON trace batch per gzip TAR member — replacing the FileExporter
 // spool and Python sidecar uploader (OLS-4493 design).
 //
-// Phase A (OLS-5032): component, configuration, packaging, queue isolation,
-// and telemetry. Upload and credentials arrive with OLS-5033.
+// The exporter posts each archive to ingress. It reads the cluster ID and
+// registry credential lazily through the Kubernetes API. An ingress 401
+// invalidates the credential; subsequent attempts refresh it at most once
+// per minute without re-reading the cluster ID.
 //
-// Oversized archives return a permanent error, so exporterhelper reports
+// Oversized archives and permanent upload failures return a permanent error, so exporterhelper reports
 // them as send failures rather than successes and never retries them. Queue
 // refusals are reported as success (nil) to keep the failure contained to
 // this exporter; the rh-exporter dropped_batches and dropped_spans counters

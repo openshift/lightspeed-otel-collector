@@ -2,6 +2,11 @@ package rhexporter
 
 import (
 	"context"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -47,9 +52,22 @@ func newTestExporterConfig(t *testing.T, flushTimeout string) *Config {
 	return cfg
 }
 
-// newObservedLogger returns a logger whose info entries are observable, so
-// tests can detect that a batch was packaged without an upload (Phase A has
-// no ingress client; OLS-5033 replaces the log assertion with upload ones).
+func mockUpload(t *testing.T, cfg *Config) *credentialSource {
+	t.Helper()
+	api := credentialFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == versionPath {
+			_, _ = w.Write([]byte(`{"spec":{"clusterID":"test"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{".dockerconfigjson":"eyJhdXRocyI6eyJjbG91ZC5vcGVuc2hpZnQuY29tIjp7ImF1dGgiOiJmaXh0dXJlIn19fQ=="}}`))
+	})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) }))
+	t.Cleanup(srv.Close)
+	cfg.Endpoint = srv.URL
+	cfg.TLS.CAFile = filepath.Join(t.TempDir(), "ca.crt")
+	require.NoError(t, os.WriteFile(cfg.TLS.CAFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0600))
+	return api
+}
 func newObservedLogger() (*zap.Logger, *observer.ObservedLogs) {
 	core, logs := observer.New(zapcore.InfoLevel)
 	return zap.New(core), logs
@@ -57,8 +75,8 @@ func newObservedLogger() (*zap.Logger, *observer.ObservedLogs) {
 
 // packagedCount returns how many "packaged trace batch" log entries were
 // recorded so far.
-func packagedCount(logs *observer.ObservedLogs) int {
-	return logs.FilterMessage("packaged trace batch").Len()
+func uploadedCount(logs *observer.ObservedLogs) int {
+	return logs.FilterMessage("Uploaded Agentic trace batch").Len()
 }
 
 // waitPackaged blocks until at least want batches were packaged or the
@@ -66,7 +84,7 @@ func packagedCount(logs *observer.ObservedLogs) int {
 func waitPackaged(logs *observer.ObservedLogs, want int, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for {
-		if packagedCount(logs) >= want {
+		if uploadedCount(logs) >= want {
 			return true
 		}
 		if time.Now().After(deadline) {
@@ -97,10 +115,35 @@ func metricByName(t *testing.T, reader *sdkmetric.ManualReader, name string) int
 	return sum
 }
 
+func TestCredentialLogsBoundedAcrossHelper(t *testing.T) {
+	cfg := newTestExporterConfig(t, "1m")
+	cfg.QueueConfig = configoptional.None[exporterhelper.QueueBatchConfig]()
+	cfg.TLS.CAFile = ""
+	a := credentialFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("{}"))
+	})
+	set := exportertest.NewNopSettings(Type)
+	logger, logs := newObservedLogger()
+	set.Logger = logger
+	exp, err := newTracesExporter(t.Context(), set, cfg, a)
+	require.NoError(t, err)
+	require.NoError(t, exp.Start(t.Context(), componenttest.NewNopHost()))
+	defer func() { _ = exp.Shutdown(context.Background()) }()
+	for range 3 {
+		require.True(t, consumererror.IsPermanent(exp.ConsumeTraces(t.Context(), testTraces())))
+	}
+	require.Equal(t, 1, logs.FilterMessage("Agentic trace batch upload failed").Len())
+	require.Zero(t, logs.FilterMessageSnippet("Exporting failed.").Len())
+}
+
 func TestConsumeTracesPackages(t *testing.T) {
 	logger, logs := newObservedLogger()
 	dcfg := newTestExporterConfig(t, "1m")
+	auth := mockUpload(t, dcfg)
+	client, err := dcfg.ToClient(context.Background(), nil, exportertest.NewNopSettings(Type).TelemetrySettings)
+	require.NoError(t, err)
 	e := &rhExporter{
+		auth: auth, client: client,
 		config:    dcfg,
 		logger:    logger,
 		telemetry: newNopTelemetry(),
@@ -108,11 +151,11 @@ func TestConsumeTracesPackages(t *testing.T) {
 
 	require.NoError(t, e.consumeTraces(context.Background(), testTraces()))
 
-	entries := logs.FilterMessage("packaged trace batch").TakeAll()
+	entries := logs.FilterMessage("Uploaded Agentic trace batch").TakeAll()
 	require.Len(t, entries, 1, "one packaged-batch log per flushed batch")
 	fields := entries[0].ContextMap()
 	require.Equal(t, int64(1), fields["spans"], "span count in the log")
-	require.Contains(t, fields["member"], "agentic-v1/traces-")
+	require.Contains(t, fields["archive_member"], "agentic-v1/traces-")
 	require.Greater(t, fields["payload_bytes"], int64(0), "payload size in the log")
 }
 
@@ -154,7 +197,8 @@ func TestOversizedBatchNotCountedAsSent(t *testing.T) {
 	set := exportertest.NewNopSettings(Type)
 	set.MeterProvider = mp
 
-	exp, err := newTracesExporter(context.Background(), set, dcfg)
+	auth := mockUpload(t, dcfg)
+	exp, err := newTracesExporter(context.Background(), set, dcfg, auth)
 	require.NoError(t, err)
 	require.NoError(t, exp.Start(context.Background(), componenttest.NewNopHost()))
 	t.Cleanup(func() { _ = exp.Shutdown(context.Background()) })
@@ -181,7 +225,8 @@ func TestQueueFlushTimeoutCoversQuietClusters(t *testing.T) {
 	logger, logs := newObservedLogger()
 	set := exportertest.NewNopSettings(Type)
 	set.Logger = logger
-	exp, err := newTracesExporter(context.Background(), set, dcfg)
+	auth := mockUpload(t, dcfg)
+	exp, err := newTracesExporter(context.Background(), set, dcfg, auth)
 	require.NoError(t, err)
 	require.NoError(t, exp.Start(context.Background(), componenttest.NewNopHost()))
 	t.Cleanup(func() { _ = exp.Shutdown(context.Background()) })
@@ -201,7 +246,8 @@ func TestShutdownDrainsQueuedBatch(t *testing.T) {
 	logger, logs := newObservedLogger()
 	set := exportertest.NewNopSettings(Type)
 	set.Logger = logger
-	exp, err := newTracesExporter(context.Background(), set, dcfg)
+	auth := mockUpload(t, dcfg)
+	exp, err := newTracesExporter(context.Background(), set, dcfg, auth)
 	require.NoError(t, err)
 	require.NoError(t, exp.Start(context.Background(), componenttest.NewNopHost()))
 	require.NoError(t, exp.ConsumeTraces(context.Background(), testTraces()))
@@ -218,7 +264,8 @@ func TestConsumeAfterShutdownIsDropped(t *testing.T) {
 	logger, logs := newObservedLogger()
 	set := exportertest.NewNopSettings(Type)
 	set.Logger = logger
-	exp, err := newTracesExporter(context.Background(), set, dcfg)
+	auth := mockUpload(t, dcfg)
+	exp, err := newTracesExporter(context.Background(), set, dcfg, auth)
 	require.NoError(t, err)
 	require.NoError(t, exp.Start(context.Background(), componenttest.NewNopHost()))
 	require.NoError(t, exp.Shutdown(context.Background()))
@@ -235,7 +282,7 @@ func TestConsumeAfterShutdownIsDropped(t *testing.T) {
 	// Give a would-be background consumer time to misbehave, then assert
 	// nothing was packaged.
 	time.Sleep(250 * time.Millisecond)
-	require.Zero(t, packagedCount(logs), "nothing must be packaged after Shutdown")
+	require.Zero(t, uploadedCount(logs), "nothing must be packaged after Shutdown")
 }
 
 // TestStandardHelperMetricsStillFlow is a smoke check that the exporter
@@ -253,7 +300,8 @@ func TestStandardHelperMetricsStillFlow(t *testing.T) {
 	set := exportertest.NewNopSettings(Type)
 	set.MeterProvider = mp
 
-	exp, err := newTracesExporter(context.Background(), set, dcfg)
+	auth := mockUpload(t, dcfg)
+	exp, err := newTracesExporter(context.Background(), set, dcfg, auth)
 	require.NoError(t, err)
 	require.NoError(t, exp.Start(context.Background(), componenttest.NewNopHost()))
 	t.Cleanup(func() { _ = exp.Shutdown(context.Background()) })
