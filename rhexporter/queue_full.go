@@ -1,4 +1,4 @@
-package dataverseexporter
+package rhexporter
 
 import (
 	"context"
@@ -17,7 +17,7 @@ import (
 const queueFullWarnInterval = time.Minute
 
 // queueFullWrapper decorates the exporter.Traces built by exporterhelper so
-// that queue-full errors stay inside the dataverse exporter (fan-out
+// that queue-full errors stay inside the rh-exporter (fan-out
 // isolation). Left alone, exporterhelper.ErrQueueIsFull would propagate up
 // the Collector's fan-out: the OTLP receiver would answer the producer with
 // UNAVAILABLE/503, the producer would retry the whole request, and every
@@ -46,7 +46,7 @@ func (w *queueFullWrapper) ConsumeTraces(ctx context.Context, td ptrace.Traces) 
 	}
 	w.telemetry.recordDroppedBatch(ctx, "queue_full", td.SpanCount())
 	if w.warnAllowed(time.Now()) {
-		w.logger.Warn("dropping trace batch: dataverse exporter queue full; "+
+		w.logger.Warn("dropping trace batch: rh-exporter queue full; "+
 			"backpressure is contained to this exporter (further warnings suppressed for a minute)",
 			zap.Int("spans", td.SpanCount()))
 	}

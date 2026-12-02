@@ -1,4 +1,4 @@
-module github.com/openshift/lightspeed-otel-collector/dataverseexporter
+module github.com/openshift/lightspeed-otel-collector/rhexporter
 
 go 1.26.10
 

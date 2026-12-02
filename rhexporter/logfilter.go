@@ -1,4 +1,4 @@
-package dataverseexporter
+package rhexporter
 
 import (
 	"errors"

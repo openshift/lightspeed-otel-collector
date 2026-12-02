@@ -33,8 +33,8 @@ JSONL for resources from the two allowlisted services.
     stock FileExporter. It retains native OTLP resource, scope, span, and event
     structure. See `what/data-collection.md` for file settings and
     operational behavior.
-    [PLANNED: OLS-4493] The route sends selected traces to the `dataverse`
-    exporter; see `what/dataverse-exporter.md`.
+    [PLANNED: OLS-4493] The route sends selected traces to the `rh-exporter`;
+    see `what/rh-exporter.md`.
 
 ### Resilience
 
@@ -49,9 +49,9 @@ JSONL for resources from the two allowlisted services.
     sibling destination already accepted the same batch. See
     `what/data-collection.md`.
     [PLANNED: OLS-4493] The trace data collection branch is buffered in the
-    `dataverse` exporter's in-memory queue with retries. Queue-full and
+    `rh-exporter`'s in-memory queue with retries. Queue-full and
     upload failures never fail the producer request; see
-    `what/dataverse-exporter.md`.
+    `what/rh-exporter.md`.
 13. The Collector exposes its standard health check on port 13133 and serves
     internal Prometheus metrics over HTTPS on port 8888.
 
@@ -70,4 +70,4 @@ Conversion, upload, and ledger state belong to the consuming component; see
 `what/data-collection.md` for this integration contract.
 
 [PLANNED: OLS-4493] The Collector owns trace upload to the Red Hat ingress
-through the `dataverse` exporter.
+through the `rh-exporter`.

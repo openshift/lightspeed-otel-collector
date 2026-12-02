@@ -14,7 +14,7 @@ import (
 	routingconnector "github.com/open-telemetry/opentelemetry-collector-contrib/connector/routingconnector"
 	postgresexporter "github.com/openshift/lightspeed-otel-collector/postgresexporter"
 	fileexporter "github.com/open-telemetry/opentelemetry-collector-contrib/exporter/fileexporter"
-	dataverseexporter "github.com/openshift/lightspeed-otel-collector/dataverseexporter"
+	rhexporter "github.com/openshift/lightspeed-otel-collector/rhexporter"
 	otlpexporter "go.opentelemetry.io/collector/exporter/otlpexporter"
 	otlphttpexporter "go.opentelemetry.io/collector/exporter/otlphttpexporter"
 	debugexporter "go.opentelemetry.io/collector/exporter/debugexporter"
@@ -76,7 +76,7 @@ func components() (otelcol.Factories, error) {
 	factories.Exporters, err = otelcol.MakeFactoryMap[exporter.Factory](
 		postgresexporter.NewFactory(),
 		fileexporter.NewFactory(),
-		dataverseexporter.NewFactory(),
+		rhexporter.NewFactory(),
 		otlpexporter.NewFactory(),
 		otlphttpexporter.NewFactory(),
 		debugexporter.NewFactory(),
@@ -88,7 +88,7 @@ func components() (otelcol.Factories, error) {
 	factories.ExporterModules = makeModulesMap(factories.Exporters, map[component.Type]string{
 		postgresexporter.NewFactory().Type(): "github.com/openshift/lightspeed-otel-collector/postgresexporter v0.0.0",
 		fileexporter.NewFactory().Type(): "github.com/open-telemetry/opentelemetry-collector-contrib/exporter/fileexporter v0.159.0",
-		dataverseexporter.NewFactory().Type(): "github.com/openshift/lightspeed-otel-collector/dataverseexporter v0.0.0",
+		rhexporter.NewFactory().Type(): "github.com/openshift/lightspeed-otel-collector/rhexporter v0.0.0",
 		otlpexporter.NewFactory().Type(): "go.opentelemetry.io/collector/exporter/otlpexporter v0.159.0",
 		otlphttpexporter.NewFactory().Type(): "go.opentelemetry.io/collector/exporter/otlphttpexporter v0.159.0",
 		debugexporter.NewFactory().Type(): "go.opentelemetry.io/collector/exporter/debugexporter v0.159.0",

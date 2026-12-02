@@ -1,4 +1,4 @@
-package dataverseexporter
+package rhexporter
 
 import (
 	"fmt"
@@ -22,10 +22,10 @@ const (
 	DefaultMaxPayloadSize = 100 * 1024 * 1024
 )
 
-// Config holds the user-facing configuration for the dataverse exporter.
+// Config holds the user-facing configuration for the rh-exporter.
 //
 //	exporters:
-//	  dataverse:
+//	  rhexporter:
 //	    endpoint: https://console.redhat.com/api/ingress/v1/upload
 //	    service_id: ols # required — no default; omitting it fails validation
 //	    archive_path_prefix: agentic-v1/
@@ -98,7 +98,7 @@ func (c *Config) Validate() error {
 }
 
 func createDefaultConfig() component.Config {
-	// Spec rule 5 (what/dataverse-exporter.md): defaults equal the reference
+	// Spec rule 5 (what/rh-exporter.md): defaults equal the reference
 	// configuration, except service_id — it is required and has no default,
 	// so a deployment that omits it fails validation instead of silently
 	// selecting the wrong service (e.g. "ols" in a rhos-lightspeed cluster).
@@ -124,7 +124,7 @@ func createDefaultConfig() component.Config {
 		ServiceID:         "",
 		ArchivePathPrefix: "agentic-v1/",
 		MaxPayloadSize:    DefaultMaxPayloadSize,
-		// Spec rule 5 (what/dataverse-exporter.md): 32 MiB bytes-sized
+		// Spec rule 5 (what/rh-exporter.md): 32 MiB bytes-sized
 		// queue with one consumer, 4 MiB byte batches flushed at 5 minutes,
 		// and a 30 s / 5 min / 1 h retry budget.
 		RetryConfig: retry,

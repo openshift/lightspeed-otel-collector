@@ -1,4 +1,4 @@
-package dataverseexporter
+package rhexporter
 
 import (
 	"context"
@@ -153,7 +153,7 @@ func TestWrapperRateLimitsQueueFullWarnLog(t *testing.T) {
 // because the byte-sizer batcher holds enqueued items pending flush —
 // capacity is not released until a flush occurs. Once the queue is full,
 // ConsumeTraces must return nil (not ErrQueueIsFull) and the drop must be
-// counted, so the Collector's fan-out never sees the dataverse exporter's
+// counted, so the Collector's fan-out never sees the rh-exporter's
 // backpressure.
 func TestQueueFullErrorIsSwallowedEndToEnd(t *testing.T) {
 	// Tiny queue, one consumer, non-blocking overflow. The queue fills after

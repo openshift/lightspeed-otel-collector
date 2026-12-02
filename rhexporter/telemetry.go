@@ -1,4 +1,4 @@
-package dataverseexporter
+package rhexporter
 
 import (
 	"context"
@@ -10,10 +10,10 @@ import (
 )
 
 const (
-	meterScope = "github.com/openshift/lightspeed-otel-collector/dataverseexporter"
+	meterScope = "github.com/openshift/lightspeed-otel-collector/rhexporter"
 
-	droppedBatchesMetric = "otelcol_dataverse_exporter_dropped_batches"
-	droppedSpansMetric   = "otelcol_dataverse_exporter_dropped_spans"
+	droppedBatchesMetric = "otelcol_rh_exporter_dropped_batches"
+	droppedSpansMetric   = "otelcol_rh_exporter_dropped_spans"
 )
 
 type telemetry struct {
@@ -24,12 +24,12 @@ type telemetry struct {
 func newTelemetry(ts component.TelemetrySettings) (*telemetry, error) {
 	meter := ts.MeterProvider.Meter(meterScope)
 	batches, err := meter.Int64Counter(droppedBatchesMetric,
-		metric.WithDescription("Trace batches dropped by the dataverse exporter"))
+		metric.WithDescription("Trace batches dropped by the rh-exporter"))
 	if err != nil {
 		return nil, err
 	}
 	spans, err := meter.Int64Counter(droppedSpansMetric,
-		metric.WithDescription("Spans in batches dropped by the dataverse exporter"))
+		metric.WithDescription("Spans in batches dropped by the rh-exporter"))
 	if err != nil {
 		return nil, err
 	}

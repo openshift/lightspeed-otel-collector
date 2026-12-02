@@ -9,10 +9,10 @@ require (
 	github.com/open-telemetry/opentelemetry-collector-contrib/exporter/fileexporter v0.159.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/extension/healthcheckextension v0.159.0
 	github.com/open-telemetry/opentelemetry-collector-contrib/extension/storage/filestorage v0.159.0
-	github.com/openshift/lightspeed-otel-collector/dataverseexporter v0.0.0
 	github.com/openshift/lightspeed-otel-collector/extension/httpsmetrics v0.0.0
 	github.com/openshift/lightspeed-otel-collector/extension/postgresadmin v0.0.0
 	github.com/openshift/lightspeed-otel-collector/postgresexporter v0.0.0
+	github.com/openshift/lightspeed-otel-collector/rhexporter v0.0.0
 	go.opentelemetry.io/collector/component v1.65.0
 	go.opentelemetry.io/collector/confmap v1.65.0
 	go.opentelemetry.io/collector/confmap/provider/envprovider v1.65.0
@@ -233,4 +233,4 @@ replace github.com/openshift/lightspeed-otel-collector/extension/httpsmetrics v0
 
 replace github.com/openshift/lightspeed-otel-collector/postgresexporter v0.0.0 => ../../postgresexporter
 
-replace github.com/openshift/lightspeed-otel-collector/dataverseexporter v0.0.0 => ../../dataverseexporter
+replace github.com/openshift/lightspeed-otel-collector/rhexporter v0.0.0 => ../../rhexporter

@@ -1,4 +1,4 @@
-package dataverseexporter
+package rhexporter
 
 import (
 	"context"
@@ -100,7 +100,7 @@ func metricByName(t *testing.T, reader *sdkmetric.ManualReader, name string) int
 func TestConsumeTracesPackages(t *testing.T) {
 	logger, logs := newObservedLogger()
 	dcfg := newTestExporterConfig(t, "1m")
-	e := &dataverseExporter{
+	e := &rhExporter{
 		config:    dcfg,
 		logger:    logger,
 		telemetry: newNopTelemetry(),
@@ -121,7 +121,7 @@ func TestConsumeTracesDropsOversizedWithoutRetry(t *testing.T) {
 	dcfg := newTestExporterConfig(t, "1m")
 	dcfg.MaxPayloadSize = 16 // smaller than any real payload
 
-	e := &dataverseExporter{
+	e := &rhExporter{
 		config:    dcfg,
 		logger:    zap.NewNop(),
 		telemetry: tel,

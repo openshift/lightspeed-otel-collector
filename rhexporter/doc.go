@@ -1,4 +1,4 @@
-// Package dataverseexporter implements an OpenTelemetry Collector exporter
+// Package rhexporter implements an OpenTelemetry Collector exporter
 // that batches and packages Agentic traces in the Dataverse wire format —
 // one OTLP JSON trace batch per gzip TAR member — replacing the FileExporter
 // spool and Python sidecar uploader (OLS-4493 design).
@@ -9,6 +9,6 @@
 // Oversized archives return a permanent error, so exporterhelper reports
 // them as send failures rather than successes and never retries them. Queue
 // refusals are reported as success (nil) to keep the failure contained to
-// this exporter; the Dataverse dropped_batches and dropped_spans counters
+// this exporter; the rh-exporter dropped_batches and dropped_spans counters
 // count both drop kinds.
-package dataverseexporter
+package rhexporter

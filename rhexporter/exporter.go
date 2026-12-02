@@ -1,4 +1,4 @@
-package dataverseexporter
+package rhexporter
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 	"go.uber.org/zap"
 )
 
-type dataverseExporter struct {
+type rhExporter struct {
 	config    *Config
 	logger    *zap.Logger
 	telemetry *telemetry
@@ -20,7 +20,7 @@ type dataverseExporter struct {
 // Phase A (OLS-5032) builds the Dataverse wire format — the single-element
 // OTLP JSON array inside the gzip TAR — and enforces the payload size cap.
 // The upload to the ingress API is added by OLS-5033.
-func (e *dataverseExporter) consumeTraces(ctx context.Context, td ptrace.Traces) error {
+func (e *rhExporter) consumeTraces(ctx context.Context, td ptrace.Traces) error {
 	payload, name, err := buildPayload(td, e.config.ArchivePathPrefix, e.config.MaxPayloadSize)
 	if err != nil {
 		var tooLarge *errPayloadTooLarge

@@ -1,4 +1,4 @@
-package dataverseexporter
+package rhexporter
 
 import (
 	"context"
@@ -29,7 +29,7 @@ func newTracesExporter(ctx context.Context, set exporter.Settings, dcfg *Config)
 	if err != nil {
 		return nil, fmt.Errorf("registering telemetry: %w", err)
 	}
-	e := &dataverseExporter{
+	e := &rhExporter{
 		config:    dcfg,
 		logger:    set.Logger,
 		telemetry: tel,
