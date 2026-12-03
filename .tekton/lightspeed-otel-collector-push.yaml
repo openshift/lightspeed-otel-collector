@@ -211,6 +211,9 @@ spec:
         value: $(params.dockerfile)
       - name: CONTEXT
         value: $(params.path-context)
+      # Avoid per-platform SPDX image-package mismatch in managed release SBOM augmentation.
+      - name: CONTEXTUALIZE_SBOM
+        value: "false"
       - name: HERMETIC
         value: $(params.hermetic)
       - name: PREFETCH_INPUT
