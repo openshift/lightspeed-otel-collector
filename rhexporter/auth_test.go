@@ -126,9 +126,17 @@ func TestInvalidBearerIsNotCached(t *testing.T) {
 		docker := []byte(`{"auths":{"cloud.openshift.com":{"auth":"` + token + `"}}}`)
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string][]byte{".dockerconfigjson": docker}})
 	})
+	now := time.Now()
+	a.now = func() time.Time { return now }
 	_, err := a.get(t.Context())
 	require.True(t, consumererror.IsPermanent(err))
 	require.NotContains(t, err.Error(), "invalid\nsecret")
+	// The failed fetch arms the one-minute throttle; a throttled retry
+	// fails permanently without touching the API server.
+	_, err = a.get(t.Context())
+	require.True(t, consumererror.IsPermanent(err))
+	require.EqualValues(t, 1, reads.Load())
+	now = now.Add(time.Minute)
 	c, err := a.get(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, "corrected", c.auth)

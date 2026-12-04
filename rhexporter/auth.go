@@ -42,6 +42,10 @@ type credentialSource struct {
 	endpoint    string
 	cached      credentials
 	nextRefresh time.Time
+	// Whether the fetch attempt that armed nextRefresh failed permanently;
+	// throttled errors inherit it so a misconfigured secret keeps failing
+	// fast instead of clogging the exporter's retry queue.
+	refreshPermanent bool
 }
 
 func newCredentialSource(policy configtls.ClientConfig) *credentialSource {
@@ -99,34 +103,30 @@ func (a *credentialSource) get(ctx context.Context) (credentials, error) {
 		}
 	}
 	if a.cached.auth == "" {
-		if a.cached.generation != 0 {
-			now := a.now()
-			if now.Before(a.nextRefresh) {
-				return credentials{}, errors.New("pull-secret refresh throttled after ingress 401")
+		// At most one pull-secret fetch per minute after any failed attempt
+		// (and after any post-401 refresh attempt): a misconfigured secret
+		// must not turn into one API-server read per exported batch.
+		if !a.nextRefresh.IsZero() {
+			if now := a.now(); now.Before(a.nextRefresh) {
+				err := errors.New("pull-secret fetch throttled")
+				if a.refreshPermanent {
+					err = consumererror.NewPermanent(err)
+				}
+				return credentials{}, err
 			}
-			a.nextRefresh = now.Add(time.Minute)
 		}
-		var secret struct {
-			Data map[string][]byte `json:"data"`
+		if a.cached.generation != 0 {
+			a.nextRefresh = a.now().Add(time.Minute)
 		}
-		if err := a.read(ctx, pullSecretPath, &secret); err != nil {
+		auth, err := a.fetchAuth(ctx)
+		if err != nil {
+			a.refreshPermanent = consumererror.IsPermanent(err)
+			if a.cached.generation == 0 {
+				a.nextRefresh = a.now().Add(time.Minute)
+			}
 			return credentials{}, err
 		}
-		var docker struct {
-			Auths map[string]struct {
-				Auth string `json:"auth"`
-			} `json:"auths"`
-		}
-		if err := json.Unmarshal(secret.Data[".dockerconfigjson"], &docker); err != nil {
-			return credentials{}, consumererror.NewPermanent(errors.New("pull-secret: invalid .dockerconfigjson"))
-		}
-		auth := docker.Auths["cloud.openshift.com"].Auth
-		if strings.TrimSpace(auth) == "" {
-			return credentials{}, consumererror.NewPermanent(errors.New("pull-secret: missing cloud.openshift.com auth"))
-		}
-		if !validBearer.MatchString(auth) {
-			return credentials{}, consumererror.NewPermanent(errors.New("pull-secret: invalid cloud.openshift.com auth"))
-		}
+		a.refreshPermanent = false
 		a.cached.auth = auth
 		a.cached.generation++
 	}
@@ -145,6 +145,34 @@ func (a *credentialSource) get(ctx context.Context) (credentials, error) {
 		a.cached.clusterID = version.Spec.ClusterID
 	}
 	return a.cached, nil
+}
+
+// fetchAuth reads the pull secret and extracts the cloud.openshift.com
+// bearer. Parse and validation failures are permanent: re-reading an
+// unchanged secret cannot fix them.
+func (a *credentialSource) fetchAuth(ctx context.Context) (string, error) {
+	var secret struct {
+		Data map[string][]byte `json:"data"`
+	}
+	if err := a.read(ctx, pullSecretPath, &secret); err != nil {
+		return "", err
+	}
+	var docker struct {
+		Auths map[string]struct {
+			Auth string `json:"auth"`
+		} `json:"auths"`
+	}
+	if err := json.Unmarshal(secret.Data[".dockerconfigjson"], &docker); err != nil {
+		return "", consumererror.NewPermanent(errors.New("pull-secret: invalid .dockerconfigjson"))
+	}
+	auth := docker.Auths["cloud.openshift.com"].Auth
+	if strings.TrimSpace(auth) == "" {
+		return "", consumererror.NewPermanent(errors.New("pull-secret: missing cloud.openshift.com auth"))
+	}
+	if !validBearer.MatchString(auth) {
+		return "", consumererror.NewPermanent(errors.New("pull-secret: invalid cloud.openshift.com auth"))
+	}
+	return auth, nil
 }
 
 // Ignore delayed 401 responses from requests using an older generation.
