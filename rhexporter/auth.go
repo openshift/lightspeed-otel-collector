@@ -176,7 +176,7 @@ func (a *credentialSource) fetchAuth(ctx context.Context) (string, error) {
 }
 
 // Ignore delayed 401 responses from requests using an older generation.
-func (a *credentialSource) reject(c credentials) {
+func (a *credentialSource) invalidate(c credentials) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.cached.generation == c.generation {

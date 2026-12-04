@@ -53,7 +53,7 @@ func (e *rhExporter) consumeTraces(ctx context.Context, td ptrace.Traces) error 
 		id, err = postArchive(ctx, e.client, e.config, creds, payload)
 		var status *ingressError
 		if errors.As(err, &status) && status.status == http.StatusUnauthorized {
-			e.auth.reject(creds)
+			e.auth.invalidate(creds)
 		}
 	}
 	if err != nil {
