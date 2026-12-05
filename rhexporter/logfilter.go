@@ -3,6 +3,8 @@ package rhexporter
 import (
 	"errors"
 	"strings"
+	"sync"
+	"time"
 
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
 	"go.uber.org/zap"
@@ -36,10 +38,9 @@ func (c queueFullFilterCore) With(fields []zapcore.Field) zapcore.Core {
 	return queueFullFilterCore{c.Core.With(fields)}
 }
 
-// Only refusal messages need inspection at Write, when the error field is
-// available. Let Zap select the writers for all other messages normally.
+// Inspect helper retry, drop and refusal entries at Write, when the typed error is available.
 func (c queueFullFilterCore) Check(ent zapcore.Entry, ce *zapcore.CheckedEntry) *zapcore.CheckedEntry {
-	if ent.Level == zapcore.ErrorLevel && strings.HasPrefix(ent.Message, rejectingDataMsg) {
+	if strings.HasPrefix(ent.Message, "Exporting failed.") {
 		if c.Enabled(ent.Level) {
 			return ce.AddCore(ent, c)
 		}
@@ -49,7 +50,7 @@ func (c queueFullFilterCore) Check(ent zapcore.Entry, ce *zapcore.CheckedEntry) 
 }
 
 func (c queueFullFilterCore) Write(ent zapcore.Entry, fields []zapcore.Field) error {
-	if !hasQueueFullError(fields) {
+	if !suppressHelperError(ent, fields) {
 		// Dispatch through the checked entry: it retains exactly the sinks
 		// and hooks selected by the core (and may be nil after sampling).
 		if checked := c.Core.Check(ent, nil); checked != nil {
@@ -59,16 +60,41 @@ func (c queueFullFilterCore) Write(ent zapcore.Entry, fields []zapcore.Field) er
 	return nil
 }
 
-// hasQueueFullError reports whether the log fields carry the queue-full
-// error under the conventional "error" key.
-func hasQueueFullError(fields []zapcore.Field) bool {
+func suppressHelperError(ent zapcore.Entry, fields []zapcore.Field) bool {
 	for _, f := range fields {
 		if f.Key != "error" {
 			continue
 		}
-		if err, ok := f.Interface.(error); ok && errors.Is(err, exporterhelper.ErrQueueIsFull) {
-			return true
+		if err, ok := f.Interface.(error); ok {
+			var cred *credentialError
+			return errors.As(err, &cred) || (ent.Level == zapcore.ErrorLevel && strings.HasPrefix(ent.Message, rejectingDataMsg) && errors.Is(err, exporterhelper.ErrQueueIsFull))
 		}
 	}
 	return false
+}
+
+// logThrottle allows an event at most once per interval; safe for
+// concurrent use. The queue-full warn and the credential-failure log
+// both use it so sustained failure cannot flood the log regardless of
+// batch rate.
+type logThrottle struct {
+	mu       sync.Mutex
+	interval time.Duration
+	last     time.Time
+}
+
+func newLogThrottle(interval time.Duration) logThrottle {
+	return logThrottle{interval: interval}
+}
+
+// allow reports whether the event may proceed, recording now as the time
+// of the last occurrence if it does.
+func (l *logThrottle) allow(now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if now.Sub(l.last) < l.interval {
+		return false
+	}
+	l.last = now
+	return true
 }
