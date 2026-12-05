@@ -24,18 +24,19 @@ func createTracesExporter(ctx context.Context, set exporter.Settings, cfg compon
 
 // newTracesExporter wires the push function into exporterhelper: stock
 // queue, batching, and retry.
-func newTracesExporter(ctx context.Context, set exporter.Settings, dcfg *Config, auth *credentialSource) (exporter.Traces, error) {
+func newTracesExporter(ctx context.Context, set exporter.Settings, dcfg *Config, auth credentialProvider) (exporter.Traces, error) {
 	tel, err := newTelemetry(set.TelemetrySettings)
 	if err != nil {
 		return nil, fmt.Errorf("registering telemetry: %w", err)
 	}
 	e := &rhExporter{
-		config:    dcfg,
-		auth:      auth,
-		logger:    set.Logger,
-		telemetry: tel,
+		config:        dcfg,
+		auth:          auth,
+		credentialLog: newLogThrottle(credentialLogInterval),
+		logger:        set.Logger,
+		telemetry:     tel,
 	}
-	inner, err := exporterhelper.NewTraces(ctx, helperSet(set), dcfg,
+	inner, err := exporterhelper.NewTraces(ctx, settingsWithFilteredLogger(set), dcfg,
 		e.consumeTraces,
 		exporterhelper.WithStart(func(ctx context.Context, host component.Host) error {
 			client, err := dcfg.ToClient(ctx, host.GetExtensions(), set.TelemetrySettings)
@@ -54,7 +55,8 @@ func newTracesExporter(ctx context.Context, set exporter.Settings, dcfg *Config,
 			return nil
 		}),
 		exporterhelper.WithTimeout(exporterhelper.TimeoutConfig{Timeout: dcfg.Timeout}),
-		exporterhelper.WithRetry(dcfg.RetryConfig), exporterhelper.WithQueue(dcfg.QueueConfig),
+		exporterhelper.WithRetry(dcfg.RetryConfig),
+		exporterhelper.WithQueue(dcfg.QueueConfig),
 	)
 	if err != nil {
 		return nil, err
@@ -65,10 +67,11 @@ func newTracesExporter(ctx context.Context, set exporter.Settings, dcfg *Config,
 	return newQueueFullWrapper(inner, set.Logger, tel), nil
 }
 
-// helperSet copies set with a logger that filters exporterhelper's
-// unbounded per-refusal error log for full queues; the wrapper's own
-// rate-limited warn (via set.Logger) stays visible.
-func helperSet(set exporter.Settings) exporter.Settings {
+// settingsWithFilteredLogger returns a copy of set whose logger drops
+// exporterhelper's unbounded per-refusal error log for full queues; the
+// queue-full wrapper's own rate-limited warn (emitted through the
+// original set.Logger) stays visible.
+func settingsWithFilteredLogger(set exporter.Settings) exporter.Settings {
 	helper := set
 	helper.Logger = newQueueFullFilterLogger(set.Logger)
 	return helper

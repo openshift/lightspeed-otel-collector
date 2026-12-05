@@ -3,6 +3,8 @@ package rhexporter
 import (
 	"errors"
 	"strings"
+	"sync"
+	"time"
 
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
 	"go.uber.org/zap"
@@ -69,4 +71,30 @@ func suppressHelperError(ent zapcore.Entry, fields []zapcore.Field) bool {
 		}
 	}
 	return false
+}
+
+// logThrottle allows an event at most once per interval; safe for
+// concurrent use. The queue-full warn and the credential-failure log
+// both use it so sustained failure cannot flood the log regardless of
+// batch rate.
+type logThrottle struct {
+	mu       sync.Mutex
+	interval time.Duration
+	last     time.Time
+}
+
+func newLogThrottle(interval time.Duration) logThrottle {
+	return logThrottle{interval: interval}
+}
+
+// allow reports whether the event may proceed, recording now as the time
+// of the last occurrence if it does.
+func (l *logThrottle) allow(now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if now.Sub(l.last) < l.interval {
+		return false
+	}
+	l.last = now
+	return true
 }

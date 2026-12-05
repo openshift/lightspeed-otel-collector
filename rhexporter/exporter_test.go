@@ -3,6 +3,7 @@ package rhexporter
 import (
 	"context"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -68,30 +69,16 @@ func mockUpload(t *testing.T, cfg *Config) *credentialSource {
 	require.NoError(t, os.WriteFile(cfg.TLS.CAFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}), 0600))
 	return api
 }
+
 func newObservedLogger() (*zap.Logger, *observer.ObservedLogs) {
 	core, logs := observer.New(zapcore.InfoLevel)
 	return zap.New(core), logs
 }
 
-// packagedCount returns how many "packaged trace batch" log entries were
-// recorded so far.
+// uploadedCount returns how many "Uploaded Agentic trace batch" log
+// entries were recorded so far.
 func uploadedCount(logs *observer.ObservedLogs) int {
 	return logs.FilterMessage("Uploaded Agentic trace batch").Len()
-}
-
-// waitPackaged blocks until at least want batches were packaged or the
-// deadline passes (returning false then).
-func waitPackaged(logs *observer.ObservedLogs, want int, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for {
-		if uploadedCount(logs) >= want {
-			return true
-		}
-		if time.Now().After(deadline) {
-			return false
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
 }
 
 // metricByName sums an int64 counter metric by name across all data points.
@@ -115,13 +102,22 @@ func metricByName(t *testing.T, reader *sdkmetric.ManualReader, name string) int
 	return sum
 }
 
-func TestCredentialLogsBoundedAcrossHelper(t *testing.T) {
+// fakeCredentials is a credentialProvider stub for exporter-level tests.
+type fakeCredentials struct {
+	err   error
+	got   []credentials
+	inval []credentials
+}
+
+func (f *fakeCredentials) get(context.Context) (credentials, error) { return credentials{}, f.err }
+func (f *fakeCredentials) invalidate(c credentials)                 { f.inval = append(f.inval, c) }
+func (f *fakeCredentials) close()                                   {}
+
+func TestCredentialFailureLogsRateLimitedThroughExporterhelper(t *testing.T) {
 	cfg := newTestExporterConfig(t, "1m")
 	cfg.QueueConfig = configoptional.None[exporterhelper.QueueBatchConfig]()
 	cfg.TLS.CAFile = ""
-	a := credentialFixture(t, func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte("{}"))
-	})
+	a := &fakeCredentials{err: consumererror.NewPermanent(errors.New("pull-secret: missing cloud.openshift.com auth"))}
 	set := exportertest.NewNopSettings(Type)
 	logger, logs := newObservedLogger()
 	set.Logger = logger
@@ -233,9 +229,9 @@ func TestQueueFlushTimeoutCoversQuietClusters(t *testing.T) {
 
 	require.NoError(t, exp.ConsumeTraces(context.Background(), testTraces()))
 
-	if !waitPackaged(logs, 1, 5*time.Second) {
-		t.Fatal("no packaged batch within 5s — flush_timeout did not cover the quiet-cluster case")
-	}
+	require.Eventually(t, func() bool { return uploadedCount(logs) >= 1 },
+		5*time.Second, 25*time.Millisecond,
+		"no batch uploaded within 5s — flush_timeout did not cover the quiet-cluster case")
 }
 
 func TestShutdownDrainsQueuedBatch(t *testing.T) {
@@ -253,9 +249,9 @@ func TestShutdownDrainsQueuedBatch(t *testing.T) {
 	require.NoError(t, exp.ConsumeTraces(context.Background(), testTraces()))
 	require.NoError(t, exp.Shutdown(context.Background()))
 
-	if !waitPackaged(logs, 1, 5*time.Second) {
-		t.Fatal("no packaged batch within 5s — shutdown did not drain the queued batch")
-	}
+	require.Eventually(t, func() bool { return uploadedCount(logs) >= 1 },
+		5*time.Second, 25*time.Millisecond,
+		"no batch uploaded within 5s — shutdown did not drain the queued batch")
 }
 
 func TestConsumeAfterShutdownIsDropped(t *testing.T) {

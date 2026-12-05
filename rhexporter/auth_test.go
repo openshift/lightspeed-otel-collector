@@ -92,7 +92,7 @@ func TestCredentialCacheAndRefresh(t *testing.T) {
 	_, err = a.get(ctx)
 	require.Error(t, err)
 	require.EqualValues(t, 2, secrets.Load())
-	now = now.Add(time.Minute)
+	now = now.Add(refreshInterval)
 	_, err = a.get(ctx)
 	require.NoError(t, err)
 	require.EqualValues(t, 3, secrets.Load())
@@ -101,6 +101,10 @@ func TestCredentialCacheAndRefresh(t *testing.T) {
 
 func TestCredentialTransportUsesOnlyServiceAccountCA(t *testing.T) {
 	a := credentialFixture(t, func(http.ResponseWriter, *http.Request) {})
+	// Point the policy's CAFile at a nonexistent path: initClient must use
+	// the ServiceAccount CA (a.caFile) instead, so its success below is the
+	// proof — LoadTLSConfig would fail on file-not-found if the policy's
+	// trust roots ever leaked into the API client.
 	a.policy.CAFile = "/nonexistent/upload-only-ca"
 	a.policy.MinVersion = "1.2"
 	a.policy.CipherSuites = []string{"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"}
@@ -110,36 +114,6 @@ func TestCredentialTransportUsesOnlyServiceAccountCA(t *testing.T) {
 	require.EqualValues(t, tls.VersionTLS12, transport.TLSClientConfig.MinVersion)
 	require.Equal(t, []uint16{tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}, transport.TLSClientConfig.CipherSuites)
 	require.ErrorIs(t, a.client.CheckRedirect(nil, nil), http.ErrUseLastResponse)
-}
-
-func TestInvalidBearerIsNotCached(t *testing.T) {
-	var reads atomic.Int32
-	a := credentialFixture(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == versionPath {
-			_, _ = w.Write([]byte(`{"spec":{"clusterID":"cluster"}}`))
-			return
-		}
-		token := "corrected"
-		if reads.Add(1) == 1 {
-			token = `invalid\nsecret`
-		}
-		docker := []byte(`{"auths":{"cloud.openshift.com":{"auth":"` + token + `"}}}`)
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string][]byte{".dockerconfigjson": docker}})
-	})
-	now := time.Now()
-	a.now = func() time.Time { return now }
-	_, err := a.get(t.Context())
-	require.True(t, consumererror.IsPermanent(err))
-	require.NotContains(t, err.Error(), "invalid\nsecret")
-	// The failed fetch arms the one-minute throttle; a throttled retry
-	// fails permanently without touching the API server.
-	_, err = a.get(t.Context())
-	require.True(t, consumererror.IsPermanent(err))
-	require.EqualValues(t, 1, reads.Load())
-	now = now.Add(time.Minute)
-	c, err := a.get(t.Context())
-	require.NoError(t, err)
-	require.Equal(t, "corrected", c.auth)
 }
 
 func TestCredentialErrors(t *testing.T) {
@@ -160,4 +134,79 @@ func TestCredentialErrors(t *testing.T) {
 			require.NotContains(t, err.Error(), "fixture-sa")
 		})
 	}
+}
+
+// TestCredentialFetchFailureThrottling covers failed fetches of either
+// credential: the failure arms the refreshInterval throttle, an immediate
+// retry is rejected without reaching the API server (inheriting the
+// failure's do-not-retry status), and after refreshInterval the corrected
+// source is picked up.
+func TestCredentialFetchFailureThrottling(t *testing.T) {
+	t.Run("invalid pull-secret bearer is not cached", func(t *testing.T) {
+		var reads atomic.Int32
+		a := credentialFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == versionPath {
+				_, _ = w.Write([]byte(`{"spec":{"clusterID":"cluster"}}`))
+				return
+			}
+			token := "corrected"
+			if reads.Add(1) == 1 {
+				token = `invalid\nsecret`
+			}
+			dockerconfig := []byte(`{"auths":{"cloud.openshift.com":{"auth":"` + token + `"}}}`)
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string][]byte{".dockerconfigjson": dockerconfig}})
+		})
+		runFetchFailureThrottleScenario(t, a, &reads, true, `invalid\nsecret`, credentials{auth: "corrected", clusterID: "cluster", generation: 1})
+	})
+	t.Run("cluster version read fails with auth cached", func(t *testing.T) {
+		var versions atomic.Int32
+		a := credentialFixture(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == pullSecretPath {
+				dockerconfig := []byte(`{"auths":{"cloud.openshift.com":{"auth":"token"}}}`)
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string][]byte{".dockerconfigjson": dockerconfig}})
+				return
+			}
+			if versions.Add(1) == 1 {
+				http.Error(w, "api server unavailable", http.StatusInternalServerError)
+				return
+			}
+			_, _ = w.Write([]byte(`{"spec":{"clusterID":"cluster"}}`))
+		})
+		runFetchFailureThrottleScenario(t, a, &versions, false, "", credentials{auth: "token", clusterID: "cluster", generation: 1})
+	})
+}
+
+// runFetchFailureThrottleScenario drives the shared failure/throttle/
+// recovery sequence against a fixture whose first read of the failing
+// resource errors and whose subsequent reads succeed. reads counts the
+// requests for that resource; doNotRetry is the expected
+// consumererror.IsPermanent verdict for both the failure and the
+// throttled retry; mustNotLeak, when set, is content that must never
+// appear in an error message.
+func runFetchFailureThrottleScenario(t *testing.T, a *credentialSource, reads *atomic.Int32, doNotRetry bool, mustNotLeak string, want credentials) {
+	t.Helper()
+	now := time.Now()
+	a.now = func() time.Time { return now }
+	ctx := context.Background()
+
+	_, err := a.get(ctx)
+	require.Error(t, err)
+	require.Equal(t, doNotRetry, consumererror.IsPermanent(err))
+	if mustNotLeak != "" {
+		require.NotContains(t, err.Error(), mustNotLeak)
+	}
+
+	// The failed fetch armed the throttle (refreshInterval): an immediate
+	// retry is rejected without another API call, inheriting the failure's
+	// do-not-retry status through the wrapped error.
+	_, err = a.get(ctx)
+	require.ErrorContains(t, err, "throttled")
+	require.Equal(t, doNotRetry, consumererror.IsPermanent(err))
+	require.EqualValues(t, 1, reads.Load())
+
+	now = now.Add(refreshInterval)
+	got, err := a.get(ctx)
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+	require.EqualValues(t, 2, reads.Load())
 }

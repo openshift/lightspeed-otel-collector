@@ -24,6 +24,11 @@ const (
 	versionPath       = "/apis/config.openshift.io/v1/clusterversions/version"
 )
 
+// Minimum spacing between pull-secret fetch attempts: a failed or
+// 401-triggered read is retried at most this often, bounding API-server
+// load while a misconfigured secret persists.
+const refreshInterval = time.Minute
+
 // RFC 6750 bearer credentials must be a single b64token.
 var validBearer = regexp.MustCompile(`^[A-Za-z0-9._~+/-]+=*$`)
 
@@ -35,17 +40,27 @@ type credentials struct {
 type credentialSource struct {
 	tokenFile, caFile string
 	policy            configtls.ClientConfig
-	now               func() time.Time
+
 	// Serialize cache fills so parallel consumers don't multiply API requests.
 	mu          sync.Mutex
 	client      *http.Client
 	endpoint    string
 	cached      credentials
 	nextRefresh time.Time
-	// Whether the fetch attempt that armed nextRefresh failed permanently;
-	// throttled errors inherit it so a misconfigured secret keeps failing
-	// fast instead of clogging the exporter's retry queue.
-	refreshPermanent bool
+
+	// now is time.Now in production; tests substitute a controllable clock
+	// so the refresh throttle (refreshInterval) can be exercised without
+	// real sleeps. Safe because all uses are serialized under mu.
+	now func() time.Time
+
+	// lastFetchErr is the error returned by the most recent failed
+	// attempt to read the pull secret. While the throttle window holds,
+	// get() returns this error (wrapped in a "pull-secret fetch throttled"
+	// message) instead of querying the API server again; wrapping keeps
+	// consumererror.IsPermanent accurate for callers of get(): a malformed
+	// secret still reads as do-not-retry, a transient API failure still
+	// reads as retry-later.
+	lastFetchErr error
 }
 
 func newCredentialSource(policy configtls.ClientConfig) *credentialSource {
@@ -102,31 +117,33 @@ func (a *credentialSource) get(ctx context.Context) (credentials, error) {
 			return credentials{}, err
 		}
 	}
-	if a.cached.auth == "" {
-		// At most one pull-secret fetch per minute after any failed attempt
-		// (and after any post-401 refresh attempt): a misconfigured secret
-		// must not turn into one API-server read per exported batch.
-		if !a.nextRefresh.IsZero() {
-			if now := a.now(); now.Before(a.nextRefresh) {
-				err := errors.New("pull-secret fetch throttled")
-				if a.refreshPermanent {
-					err = consumererror.NewPermanent(err)
-				}
-				return credentials{}, err
+	// At most one credential fetch per refreshInterval after any failed
+	// attempt (and after any post-401 refresh attempt): a persistently
+	// failing read must not turn into one API-server call per exported
+	// batch. The check only gates calls that would hit the API server; a
+	// fully populated cache returns below without consulting it.
+	if (a.cached.auth == "" || a.cached.clusterID == "") && !a.nextRefresh.IsZero() {
+		if a.now().Before(a.nextRefresh) {
+			if a.lastFetchErr != nil {
+				return credentials{}, fmt.Errorf("credential fetch throttled, last attempt: %w", a.lastFetchErr)
 			}
+			return credentials{}, errors.New("credential fetch throttled")
 		}
+	}
+	if a.cached.auth == "" {
+		// A refresh attempt (a previous token was invalidated by a 401)
+		// arms the throttle whether it succeeds or fails, so repeated 401s
+		// cannot force more than one pull-secret read per refreshInterval.
 		if a.cached.generation != 0 {
-			a.nextRefresh = a.now().Add(time.Minute)
+			a.nextRefresh = a.now().Add(refreshInterval)
 		}
 		auth, err := a.fetchAuth(ctx)
 		if err != nil {
-			a.refreshPermanent = consumererror.IsPermanent(err)
-			if a.cached.generation == 0 {
-				a.nextRefresh = a.now().Add(time.Minute)
-			}
+			a.lastFetchErr = err
+			a.nextRefresh = a.now().Add(refreshInterval)
 			return credentials{}, err
 		}
-		a.refreshPermanent = false
+		a.lastFetchErr = nil
 		a.cached.auth = auth
 		a.cached.generation++
 	}
@@ -137,19 +154,27 @@ func (a *credentialSource) get(ctx context.Context) (credentials, error) {
 			} `json:"spec"`
 		}
 		if err := a.read(ctx, versionPath, &version); err != nil {
+			a.lastFetchErr = err
+			a.nextRefresh = a.now().Add(refreshInterval)
 			return credentials{}, err
 		}
 		if version.Spec.ClusterID == "" {
-			return credentials{}, errors.New("ClusterVersion missing spec.clusterID")
+			err := errors.New("ClusterVersion missing spec.clusterID")
+			a.lastFetchErr = err
+			a.nextRefresh = a.now().Add(refreshInterval)
+			return credentials{}, err
 		}
+		a.lastFetchErr = nil
 		a.cached.clusterID = version.Spec.ClusterID
 	}
 	return a.cached, nil
 }
 
 // fetchAuth reads the pull secret and extracts the cloud.openshift.com
-// bearer. Parse and validation failures are permanent: re-reading an
-// unchanged secret cannot fix them.
+// bearer. Parse and validation failures cannot resolve without operator
+// action, so they are marked non-retryable for the caller's retry logic
+// (the fetch itself is still re-attempted once a minute under the
+// throttle, so a corrected secret is picked up).
 func (a *credentialSource) fetchAuth(ctx context.Context) (string, error) {
 	var secret struct {
 		Data map[string][]byte `json:"data"`
@@ -157,15 +182,15 @@ func (a *credentialSource) fetchAuth(ctx context.Context) (string, error) {
 	if err := a.read(ctx, pullSecretPath, &secret); err != nil {
 		return "", err
 	}
-	var docker struct {
+	var dockerconfig struct {
 		Auths map[string]struct {
 			Auth string `json:"auth"`
 		} `json:"auths"`
 	}
-	if err := json.Unmarshal(secret.Data[".dockerconfigjson"], &docker); err != nil {
+	if err := json.Unmarshal(secret.Data[".dockerconfigjson"], &dockerconfig); err != nil {
 		return "", consumererror.NewPermanent(errors.New("pull-secret: invalid .dockerconfigjson"))
 	}
-	auth := docker.Auths["cloud.openshift.com"].Auth
+	auth := dockerconfig.Auths["cloud.openshift.com"].Auth
 	if strings.TrimSpace(auth) == "" {
 		return "", consumererror.NewPermanent(errors.New("pull-secret: missing cloud.openshift.com auth"))
 	}
@@ -175,7 +200,16 @@ func (a *credentialSource) fetchAuth(ctx context.Context) (string, error) {
 	return auth, nil
 }
 
-// Ignore delayed 401 responses from requests using an older generation.
+// invalidate drops the cached auth token after the ingress rejected it
+// with a 401, so the next get() refreshes it under the throttle.
+//
+// Uploads run concurrently, so a 401 can arrive late: a request sent
+// with the generation-N token may still be in flight when another
+// worker's 401 has already triggered a refresh to generation N+1. The
+// generation check ignores those stale rejections — clearing the newer
+// token because of an older one's failure would cause a pointless extra
+// refresh (and, if the new token is fine, a needless minute of
+// throttled uploads).
 func (a *credentialSource) invalidate(c credentials) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

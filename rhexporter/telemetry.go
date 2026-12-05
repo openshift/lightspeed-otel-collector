@@ -2,6 +2,7 @@ package rhexporter
 
 import (
 	"context"
+	"fmt"
 
 	"go.opentelemetry.io/collector/component"
 	"go.opentelemetry.io/otel/attribute"
@@ -16,38 +17,58 @@ const (
 	droppedSpansMetric   = "otelcol_rh_exporter_dropped_spans"
 )
 
+// counterSpec declares one telemetry counter and, once newTelemetry has
+// run, holds the created instrument.
+type counterSpec struct {
+	name    string
+	desc    string
+	counter metric.Int64Counter
+}
+
+var counterSpecs = []counterSpec{
+	{name: droppedBatchesMetric, desc: "Trace batches dropped by the rh-exporter"},
+	{name: droppedSpansMetric, desc: "Spans in batches dropped by the rh-exporter"},
+}
+
+// telemetry holds the exporter's metric instruments, keyed by instrument
+// name. A struct (rather than the bare map) leaves room for non-counter
+// instruments later.
 type telemetry struct {
-	droppedBatches metric.Int64Counter
-	droppedSpans   metric.Int64Counter
+	counters map[string]counterSpec
 }
 
 func newTelemetry(ts component.TelemetrySettings) (*telemetry, error) {
-	meter := ts.MeterProvider.Meter(meterScope)
-	batches, err := meter.Int64Counter(droppedBatchesMetric,
-		metric.WithDescription("Trace batches dropped by the rh-exporter"))
-	if err != nil {
-		return nil, err
+	return newTelemetryForMeter(ts.MeterProvider.Meter(meterScope))
+}
+
+// newTelemetryForMeter creates one instrument per counterSpec. The
+// package-level counterSpecs table is a template: each spec is copied
+// into the map before its counter is bound, so instances built on
+// different MeterProviders — including the test nop provider — never
+// mutate the shared declarations.
+func newTelemetryForMeter(meter metric.Meter) (*telemetry, error) {
+	t := &telemetry{counters: make(map[string]counterSpec, len(counterSpecs))}
+	for _, spec := range counterSpecs {
+		counter, err := meter.Int64Counter(spec.name, metric.WithDescription(spec.desc))
+		if err != nil {
+			return nil, fmt.Errorf("creating counter %s: %w", spec.name, err)
+		}
+		spec.counter = counter
+		t.counters[spec.name] = spec
 	}
-	spans, err := meter.Int64Counter(droppedSpansMetric,
-		metric.WithDescription("Spans in batches dropped by the rh-exporter"))
-	if err != nil {
-		return nil, err
-	}
-	return &telemetry{droppedBatches: batches, droppedSpans: spans}, nil
+	return t, nil
 }
 
 func (t *telemetry) recordDroppedBatch(ctx context.Context, reason string, spanCount int) {
 	// Use a detached context so drops during shutdown drain are still counted.
 	ctx = context.WithoutCancel(ctx)
 	opts := metric.WithAttributes(attribute.String("reason", reason))
-	t.droppedBatches.Add(ctx, 1, opts)
-	t.droppedSpans.Add(ctx, int64(spanCount), opts)
+	t.counters[droppedBatchesMetric].counter.Add(ctx, 1, opts)
+	t.counters[droppedSpansMetric].counter.Add(ctx, int64(spanCount), opts)
 }
 
 // newNopTelemetry is used by tests that do not assert on metrics.
 func newNopTelemetry() *telemetry {
-	meter := noop.NewMeterProvider().Meter(meterScope)
-	batches, _ := meter.Int64Counter(droppedBatchesMetric)
-	spans, _ := meter.Int64Counter(droppedSpansMetric)
-	return &telemetry{droppedBatches: batches, droppedSpans: spans}
+	t, _ := newTelemetryForMeter(noop.NewMeterProvider().Meter(meterScope))
+	return t
 }

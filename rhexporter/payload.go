@@ -31,7 +31,8 @@ type errPayloadTooLarge struct {
 }
 
 func (e *errPayloadTooLarge) Error() string {
-	return fmt.Sprintf("packaged payload %d bytes exceeds limit %d bytes", e.size, e.limit)
+	return fmt.Sprintf("packaged payload %d bytes (%s) exceeds limit %d bytes (%s)",
+		e.size, humanBytes(e.size), e.limit, humanBytes(e.limit))
 }
 
 // buildPayload converts one flushed trace batch into the Dataverse wire

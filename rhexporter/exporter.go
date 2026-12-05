@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"sync"
 	"time"
 
 	"go.opentelemetry.io/collector/consumer/consumererror"
@@ -17,14 +16,22 @@ type credentialError struct{ error }
 
 func (e *credentialError) Unwrap() error { return e.error }
 
+// credentialProvider is the credential surface the exporter consumes.
+// *credentialSource is the production implementation; tests substitute
+// fakes.
+type credentialProvider interface {
+	get(ctx context.Context) (credentials, error)
+	invalidate(c credentials)
+	close()
+}
+
 type rhExporter struct {
-	config            *Config
-	auth              *credentialSource
-	client            *http.Client
-	warnMu            sync.Mutex
-	lastCredentialLog time.Time
-	logger            *zap.Logger
-	telemetry         *telemetry
+	config        *Config
+	auth          credentialProvider
+	client        *http.Client
+	credentialLog logThrottle
+	logger        *zap.Logger
+	telemetry     *telemetry
 }
 
 // consumeTraces is the push function, invoked once per flushed queue batch.
@@ -47,30 +54,17 @@ func (e *rhExporter) consumeTraces(ctx context.Context, td ptrace.Traces) error 
 	}
 	size := payload.Len()
 	creds, err := e.auth.get(ctx)
-	credentialFailure := err != nil
-	var id string
-	if err == nil {
-		id, err = postArchive(ctx, e.client, e.config, creds, payload)
+	if err != nil {
+		e.reportUploadFailure(ctx, name, err, td.SpanCount(), true)
+		return &credentialError{err}
+	}
+	id, err := postArchive(ctx, e.client, e.config, creds, payload)
+	if err != nil {
 		var status *ingressError
 		if errors.As(err, &status) && status.status == http.StatusUnauthorized {
 			e.auth.invalidate(creds)
 		}
-	}
-	if err != nil {
-		permanent := consumererror.IsPermanent(err)
-		if permanent {
-			e.telemetry.recordDroppedBatch(ctx, "permanent_error", td.SpanCount())
-		}
-		if !credentialFailure || e.allowCredentialLog() {
-			log := e.logger.Warn
-			if permanent {
-				log = e.logger.Error
-			}
-			log("Agentic trace batch upload failed", zap.String("archive_member", name), zap.Error(err))
-		}
-		if credentialFailure {
-			return &credentialError{err}
-		}
+		e.reportUploadFailure(ctx, name, err, td.SpanCount(), false)
 		return err
 	}
 	fields := []zap.Field{zap.String("archive_member", name), zap.Int("spans", td.SpanCount()), zap.Int("payload_bytes", size), zap.Duration("duration", time.Since(start))}
@@ -81,12 +75,25 @@ func (e *rhExporter) consumeTraces(ctx context.Context, td ptrace.Traces) error 
 	return nil
 }
 
-func (e *rhExporter) allowCredentialLog() bool {
-	e.warnMu.Lock()
-	defer e.warnMu.Unlock()
-	if time.Since(e.lastCredentialLog) < time.Minute {
-		return false
+// reportUploadFailure counts the batch as dropped when the error will not
+// be retried, and emits the upload-failure log — rate-limited while the
+// credential fetch keeps failing, so sustained failure cannot flood the
+// log regardless of batch rate.
+func (e *rhExporter) reportUploadFailure(ctx context.Context, name string, err error, spanCount int, credentialFailure bool) {
+	permanent := consumererror.IsPermanent(err)
+	if permanent {
+		e.telemetry.recordDroppedBatch(ctx, "permanent_error", spanCount)
 	}
-	e.lastCredentialLog = time.Now()
-	return true
+	if !credentialFailure || e.credentialLog.allow(time.Now()) {
+		log := e.logger.Warn
+		if permanent {
+			log = e.logger.Error
+		}
+		log("Agentic trace batch upload failed", zap.String("archive_member", name), zap.Error(err))
+	}
 }
+
+// Minimum spacing between "Agentic trace batch upload failed" log
+// lines while the credential fetch keeps failing: one line per interval,
+// regardless of batch rate, so sustained failure cannot flood the logs.
+const credentialLogInterval = time.Minute

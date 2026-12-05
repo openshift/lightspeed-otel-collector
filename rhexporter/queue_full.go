@@ -3,7 +3,6 @@ package rhexporter
 import (
 	"context"
 	"errors"
-	"sync"
 	"time"
 
 	"go.opentelemetry.io/collector/exporter"
@@ -27,13 +26,12 @@ type queueFullWrapper struct {
 	exporter.Traces
 	logger    *zap.Logger
 	telemetry *telemetry
-
-	mu       sync.Mutex
-	lastWarn time.Time
+	warn      logThrottle
 }
 
 func newQueueFullWrapper(inner exporter.Traces, logger *zap.Logger, tel *telemetry) exporter.Traces {
-	return &queueFullWrapper{Traces: inner, logger: logger, telemetry: tel}
+	return &queueFullWrapper{Traces: inner, logger: logger, telemetry: tel,
+		warn: newLogThrottle(queueFullWarnInterval)}
 }
 
 // ConsumeTraces delegates to the inner exporter. If the queue refused the
@@ -45,22 +43,10 @@ func (w *queueFullWrapper) ConsumeTraces(ctx context.Context, td ptrace.Traces) 
 		return err
 	}
 	w.telemetry.recordDroppedBatch(ctx, "queue_full", td.SpanCount())
-	if w.warnAllowed(time.Now()) {
+	if w.warn.allow(time.Now()) {
 		w.logger.Warn("dropping trace batch: rh-exporter queue full; "+
-			"backpressure is contained to this exporter (further warnings suppressed for a minute)",
+			"backpressure is contained to this exporter (further warnings rate-limited)",
 			zap.Int("spans", td.SpanCount()))
 	}
 	return nil
-}
-
-// warnAllowed rate-limits the queue-full warn to at most one per
-// queueFullWarnInterval, guarded for concurrent ConsumeTraces callers.
-func (w *queueFullWrapper) warnAllowed(now time.Time) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if now.Sub(w.lastWarn) < queueFullWarnInterval {
-		return false
-	}
-	w.lastWarn = now
-	return true
 }
