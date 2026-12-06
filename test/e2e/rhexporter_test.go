@@ -195,10 +195,17 @@ func TestRHQueueFullIsolation(t *testing.T) {
 		return err == nil && strings.Contains(logs, "queue full")
 	}
 
-	// Pump 4 KiB batches until the queue fills. Every send must succeed —
+	// Pump batches until the queue fills. Every send must succeed —
 	// that IS the isolation assertion (a failed send would mean the
 	// queue-full error escaped the exporter wrapper).
-	const batchPayload = 4 << 10
+	//
+	// The payload must keep each span's marshaled size below the batch
+	// max_size (4 KiB): a larger span is dropped by the batch splitter
+	// ("one span size is greater than max size, dropping items") without
+	// ever occupying queue space, so the queue never fills and the test
+	// silently stops testing anything. 2 KiB leaves room for the marker
+	// attributes and IDs.
+	const batchPayload = 2 << 10
 	markers := make([]string, 0, 2000)
 	for i := 0; i < 2000; i++ {
 		marker := fmt.Sprintf("rh-queue-%d-%04d", time.Now().UnixNano(), i)
