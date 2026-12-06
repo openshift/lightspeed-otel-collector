@@ -471,6 +471,34 @@ func (c *rhCollector) logsSinceErr(since time.Time) (string, error) {
 		"--since-time="+since.UTC().Format(time.RFC3339Nano))
 }
 
+// dumpRHDiagnostics writes the deployed collector config, its logs, and
+// the fixture's request and API-read logs into the test failure output,
+// so a queue-full (or similar) assertion failure is debuggable from the
+// CI log alone. Best-effort: individual pieces may be empty.
+func (c *rhCollector) dumpRHDiagnostics(t *testing.T, since time.Time) {
+	t.Helper()
+	config, _ := runKubectl("get", "configmap", "-n", env.Namespace, c.name+"-config",
+		"-o", "jsonpath={.data.config\\.yaml}")
+	logs, _ := c.logsSinceErr(since)
+	requests, _ := runKubectl("exec", "-n", env.Namespace, rhFakesPod, "--",
+		"cat", rhFakesDir+"/requests.log")
+	apiReads, _ := runKubectl("exec", "-n", env.Namespace, rhFakesPod, "--",
+		"cat", rhFakesDir+"/apireads.log")
+	t.Logf("=== deployed config (%s-config) ===\n%s", c.name, config)
+	t.Logf("=== collector logs since %s ===\n%s", since.UTC().Format(time.RFC3339), logs)
+	t.Logf("=== ingress requests.log (tail) ===\n%s", lastLines(requests, 20))
+	t.Logf("=== API reads (tail) ===\n%s", lastLines(apiReads, 20))
+}
+
+// lastLines returns at most the final n lines of s.
+func lastLines(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
+}
+
 func renderRHCollectorConfig(cfg rhCollectorConfig, endpoint string) string {
 	return fmt.Sprintf(`receivers:
   otlp:

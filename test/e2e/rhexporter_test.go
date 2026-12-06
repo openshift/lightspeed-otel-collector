@@ -217,6 +217,7 @@ func TestRHQueueFullIsolation(t *testing.T) {
 		t.Fatal("no batches could be sent")
 	}
 	if !queueFull() {
+		collector.dumpRHDiagnostics(t, testStart)
 		t.Fatalf("queue-full warning never appeared after %d batches (%d KiB) against a hanging ingress", len(markers), len(markers)*batchPayload>>10)
 	}
 

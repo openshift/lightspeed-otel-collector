@@ -167,9 +167,18 @@ spec:
               oc logs -n "${NAMESPACE}" deployment/otel-collector --previous --tail=500 > collector-previous-logs.txt 2>/dev/null || true
               oc logs -n "${NAMESPACE}" -l app=postgres --tail=200 > postgres-logs.txt 2>/dev/null || true
               oc get events -n "${NAMESPACE}" --sort-by='.lastTimestamp' > events.txt 2>/dev/null || true
+              # The rh e2e tests deploy ad hoc collectors (otel-collector-rh-*)
+              # and the rhfakes fixture; capture their logs and every configmap
+              # so assertion failures are debuggable from the artifacts alone.
+              for dep in $(oc get deployments -n "${NAMESPACE}" -o name | grep -E 'otel-collector-rh|rh-fakes' || true); do
+                key=$(echo "${dep}" | tr '/' '-')
+                oc logs -n "${NAMESPACE}" "${dep}" --tail=1000 > "${key}-logs.txt" 2>/dev/null || true
+                oc get -n "${NAMESPACE}" "${dep}" -o yaml > "${key}.yaml" 2>/dev/null || true
+              done
+              oc get configmaps -n "${NAMESPACE}" -o yaml > configmaps.yaml 2>/dev/null || true
               echo "Artifacts gathered:"
               ls -la "${ARTIFACT_DIR}"
-              for artifact in deployment.yaml pods.yaml events.txt collector-logs.txt collector-previous-logs.txt postgres-logs.txt; do
+              for artifact in deployment.yaml pods.yaml events.txt collector-logs.txt collector-previous-logs.txt postgres-logs.txt configmaps.yaml *-rh-*.yaml *-rh-*-logs.txt rh-fakes-logs.txt; do
                 if [ -s "${artifact}" ]; then
                   printf '\n=== %s ===\n' "${artifact}"
                   cat "${artifact}"
