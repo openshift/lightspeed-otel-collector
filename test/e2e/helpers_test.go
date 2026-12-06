@@ -142,8 +142,14 @@ func mustKubectl(args ...string) {
 	}
 }
 
+// kubectlTimeout bounds each kubectl invocation so a hung connection
+// cannot stall the test binary until go test's global timeout.
+const kubectlTimeout = 30 * time.Second
+
 func runKubectl(args ...string) (string, error) {
-	cmd := exec.Command("kubectl", args...)
+	ctx, cancel := context.WithTimeout(context.Background(), kubectlTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "kubectl", args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

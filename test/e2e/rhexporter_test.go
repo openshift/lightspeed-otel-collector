@@ -139,7 +139,8 @@ func TestRHPermanentDropIsCounted(t *testing.T) {
 	// ... the drop must be logged at error level ...
 	pollUntil(t, pollTimeout, 2*time.Second,
 		fmt.Sprintf("permanent-drop log for batch %q", marker), func() bool {
-			return strings.Contains(collector.logsSince(t, testStart), "Agentic trace batch upload failed")
+			logs, err := collector.logsSinceErr(testStart)
+			return err == nil && strings.Contains(logs, "Agentic trace batch upload failed")
 		})
 
 	// ... and no retries follow: the attempt count stays at exactly one
@@ -184,8 +185,14 @@ func TestRHQueueFullIsolation(t *testing.T) {
 	})
 	testStart := time.Now().Add(-time.Minute)
 
+	// Polling the pod logs runs two kubectl invocations per check
+	// against the API server; checking every batch would hammer it with
+	// thousands of TLS handshakes and eventually trip a timeout, so the
+	// check runs every 25th batch and tolerates transient errors (the
+	// next poll retries).
 	queueFull := func() bool {
-		return strings.Contains(collector.logsSince(t, testStart), "queue full")
+		logs, err := collector.logsSinceErr(testStart)
+		return err == nil && strings.Contains(logs, "queue full")
 	}
 
 	// Pump 4 KiB batches until the queue fills. Every send must succeed —
@@ -193,12 +200,15 @@ func TestRHQueueFullIsolation(t *testing.T) {
 	// queue-full error escaped the exporter wrapper).
 	const batchPayload = 4 << 10
 	markers := make([]string, 0, 2000)
-	for i := 0; i < 2000 && !queueFull(); i++ {
+	for i := 0; i < 2000; i++ {
 		marker := fmt.Sprintf("rh-queue-%d-%04d", time.Now().UnixNano(), i)
 		if err := sendRHTraceBatchErr(t, collector.otlpAddr, marker, batchPayload); err != nil {
 			t.Fatalf("OTLP export %d failed with the rh queue full — queue-full error escaped the exporter wrapper: %v", i, err)
 		}
 		markers = append(markers, marker)
+		if i%25 == 24 && queueFull() {
+			break
+		}
 		if i%50 == 49 {
 			time.Sleep(time.Second)
 		}

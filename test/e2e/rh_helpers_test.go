@@ -458,6 +458,19 @@ func (c *rhCollector) logsSince(t *testing.T, since time.Time) string {
 		"--since-time="+since.UTC().Format(time.RFC3339Nano))
 }
 
+// logsSinceErr is logsSince without the test-fatal behavior, for polling
+// loops that prefer to retry on transient API-server errors (e.g. TLS
+// handshake timeouts) instead of failing the test.
+func (c *rhCollector) logsSinceErr(since time.Time) (string, error) {
+	pod, err := runKubectl("get", "pod", "-n", env.Namespace, "-l", "app="+c.name,
+		"-o", "jsonpath={.items[0].metadata.name}")
+	if err != nil {
+		return "", err
+	}
+	return runKubectl("logs", "-n", env.Namespace, pod,
+		"--since-time="+since.UTC().Format(time.RFC3339Nano))
+}
+
 func renderRHCollectorConfig(cfg rhCollectorConfig, endpoint string) string {
 	return fmt.Sprintf(`receivers:
   otlp:
