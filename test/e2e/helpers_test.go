@@ -142,8 +142,17 @@ func mustKubectl(args ...string) {
 	}
 }
 
+// kubectlTimeout bounds each kubectl invocation so a hung connection
+// cannot stall the test binary until go test's global timeout. It must
+// exceed the slowest legitimate wait: pod deletion with --wait=true
+// (StatefulSet pod plus volume teardown) has been observed taking over
+// 30s, which the previous 30s bound turned into "signal: killed".
+const kubectlTimeout = 2 * time.Minute
+
 func runKubectl(args ...string) (string, error) {
-	cmd := exec.Command("kubectl", args...)
+	ctx, cancel := context.WithTimeout(context.Background(), kubectlTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "kubectl", args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
