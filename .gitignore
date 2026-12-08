@@ -24,3 +24,6 @@ cmd/check-isa-level/check-isa-level
 
 # Local build artifacts (replicating the Dockerfile steps locally)
 /check-isa-level
+
+# Built collector binary (make build / go build output)
+cmd/otelcol-lightspeed/lightspeed-otel-collector
