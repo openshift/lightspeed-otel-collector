@@ -3,6 +3,7 @@ package rhexporter
 import (
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -65,6 +66,17 @@ var (
 	validServiceIDs = map[string]bool{"ols": true, "rhos-lightspeed": true}
 )
 
+// validServiceIDList renders the validServiceIDs keys, sorted, so error
+// messages cannot drift from the set.
+func validServiceIDList() []string {
+	ids := make([]string, 0, len(validServiceIDs))
+	for id := range validServiceIDs {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
 func (c *Config) Validate() error {
 	if c.Endpoint == "" {
 		return fmt.Errorf("endpoint must not be empty")
@@ -80,7 +92,7 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("tls.insecure_skip_verify must not be enabled")
 	}
 	if strings.TrimSpace(c.ServiceID) == "" || !validServiceIDs[c.ServiceID] {
-		return fmt.Errorf("service_id %q must be one of: ols, rhos-lightspeed", c.ServiceID)
+		return fmt.Errorf("service_id %q must be one of: %s", c.ServiceID, strings.Join(validServiceIDList(), ", "))
 	}
 	if c.ArchivePathPrefix != "" {
 		if !strings.HasSuffix(c.ArchivePathPrefix, "/") || strings.HasPrefix(c.ArchivePathPrefix, "/") ||
@@ -92,7 +104,8 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("max_payload_size must be positive")
 	}
 	if c.MaxPayloadSize > DefaultMaxPayloadSize {
-		return fmt.Errorf("max_payload_size %d exceeds the ingress cap of %d bytes (100 MiB)", c.MaxPayloadSize, DefaultMaxPayloadSize)
+		return fmt.Errorf("max_payload_size %d exceeds the ingress cap of %d bytes (%s)",
+			c.MaxPayloadSize, DefaultMaxPayloadSize, humanBytes(DefaultMaxPayloadSize))
 	}
 	return nil
 }
@@ -140,4 +153,22 @@ func createDefaultConfig() component.Config {
 			}),
 		}),
 	}
+}
+
+// humanBytes renders n in the largest binary unit whose value is at
+// most n, truncated to a whole number of that unit: 104857600 becomes
+// "100 MiB", 1610612736 becomes "1 GiB", 1000000 becomes "976 KiB".
+// The exact byte count always accompanies it in the message, so
+// truncation is presentation only. Used so error messages cannot drift
+// from the byte constants they describe.
+func humanBytes(n int64) string {
+	for _, u := range []struct {
+		size int64
+		name string
+	}{{1 << 30, "GiB"}, {1 << 20, "MiB"}, {1 << 10, "KiB"}} {
+		if n >= u.size {
+			return fmt.Sprintf("%d %s", n/u.size, u.name)
+		}
+	}
+	return fmt.Sprintf("%d B", n)
 }
