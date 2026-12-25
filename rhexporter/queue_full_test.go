@@ -170,7 +170,8 @@ func TestQueueFullErrorIsSwallowedEndToEnd(t *testing.T) {
 
 	set := exportertest.NewNopSettings(Type)
 	set.MeterProvider = mp
-	exp, err := newTracesExporter(context.Background(), set, dcfg)
+	auth := mockUpload(t, dcfg)
+	exp, err := newTracesExporter(context.Background(), set, dcfg, auth)
 	require.NoError(t, err)
 	require.NoError(t, exp.Start(context.Background(), componenttest.NewNopHost()))
 	t.Cleanup(func() { _ = exp.Shutdown(context.Background()) })
@@ -248,7 +249,8 @@ func TestQueueFullDoesNotFloodHelperLogs(t *testing.T) {
 	t.Cleanup(func() { _ = mp.Shutdown(context.Background()) })
 	set.MeterProvider = mp
 
-	exp, err := newTracesExporter(context.Background(), set, dcfg)
+	auth := mockUpload(t, dcfg)
+	exp, err := newTracesExporter(context.Background(), set, dcfg, auth)
 	require.NoError(t, err)
 	require.NoError(t, exp.Start(context.Background(), componenttest.NewNopHost()))
 	t.Cleanup(func() { _ = exp.Shutdown(context.Background()) })

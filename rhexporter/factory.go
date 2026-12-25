@@ -19,29 +19,44 @@ func NewFactory() exporter.Factory {
 
 func createTracesExporter(ctx context.Context, set exporter.Settings, cfg component.Config) (exporter.Traces, error) {
 	dcfg := cfg.(*Config)
-	return newTracesExporter(ctx, set, dcfg)
+	return newTracesExporter(ctx, set, dcfg, newCredentialSource(dcfg.TLS))
 }
 
 // newTracesExporter wires the push function into exporterhelper: stock
 // queue, batching, and retry.
-func newTracesExporter(ctx context.Context, set exporter.Settings, dcfg *Config) (exporter.Traces, error) {
+func newTracesExporter(ctx context.Context, set exporter.Settings, dcfg *Config, auth credentialProvider) (exporter.Traces, error) {
 	tel, err := newTelemetry(set.TelemetrySettings)
 	if err != nil {
 		return nil, fmt.Errorf("registering telemetry: %w", err)
 	}
 	e := &rhExporter{
-		config:    dcfg,
-		logger:    set.Logger,
-		telemetry: tel,
+		config:        dcfg,
+		auth:          auth,
+		credentialLog: newLogThrottle(credentialLogInterval),
+		logger:        set.Logger,
+		telemetry:     tel,
 	}
-	inner, err := exporterhelper.NewTraces(ctx, helperSet(set), dcfg,
+	inner, err := exporterhelper.NewTraces(ctx, settingsWithFilteredLogger(set), dcfg,
 		e.consumeTraces,
-		// Wire the configured timeout into the helper so the `timeout` key
-		// is not inert behind the helper's 5 s default. OLS-5033 may revisit
-		// this (0, letting the HTTP client's timeout govern each request
-		// including a 401 retry, as otlphttpexporter does) when uploads land.
+		exporterhelper.WithStart(func(ctx context.Context, host component.Host) error {
+			client, err := dcfg.ToClient(ctx, host.GetExtensions(), set.TelemetrySettings)
+			if err != nil {
+				return err
+			}
+			client.CheckRedirect = noRedirect
+			e.client = client
+			return nil
+		}),
+		exporterhelper.WithShutdown(func(context.Context) error {
+			auth.close()
+			if e.client != nil {
+				e.client.CloseIdleConnections()
+			}
+			return nil
+		}),
 		exporterhelper.WithTimeout(exporterhelper.TimeoutConfig{Timeout: dcfg.Timeout}),
-		exporterhelper.WithRetry(dcfg.RetryConfig), exporterhelper.WithQueue(dcfg.QueueConfig),
+		exporterhelper.WithRetry(dcfg.RetryConfig),
+		exporterhelper.WithQueue(dcfg.QueueConfig),
 	)
 	if err != nil {
 		return nil, err
@@ -52,10 +67,11 @@ func newTracesExporter(ctx context.Context, set exporter.Settings, dcfg *Config)
 	return newQueueFullWrapper(inner, set.Logger, tel), nil
 }
 
-// helperSet copies set with a logger that filters exporterhelper's
-// unbounded per-refusal error log for full queues; the wrapper's own
-// rate-limited warn (via set.Logger) stays visible.
-func helperSet(set exporter.Settings) exporter.Settings {
+// settingsWithFilteredLogger returns a copy of set whose logger drops
+// exporterhelper's unbounded per-refusal error log for full queues; the
+// queue-full wrapper's own rate-limited warn (emitted through the
+// original set.Logger) stays visible.
+func settingsWithFilteredLogger(set exporter.Settings) exporter.Settings {
 	helper := set
 	helper.Logger = newQueueFullFilterLogger(set.Logger)
 	return helper

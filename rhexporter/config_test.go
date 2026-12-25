@@ -201,9 +201,9 @@ func TestOmittedServiceIDFailsValidation(t *testing.T) {
 	}
 }
 
-// TestSendingQueueEnabledFlag pins the configoptional behavior clarified in
-// the spec PR #136 discussion: `enabled` is consumed by Optional.Unmarshal
-// (the queuebatch struct has no such field). `enabled: false` removes the
+// TestSendingQueueEnabledFlag pins the configoptional behavior:
+// `enabled` is consumed by Optional.Unmarshal (the queuebatch
+// struct has no such field). `enabled: false` removes the
 // queue entirely; `enabled: true` keeps it.
 func TestSendingQueueEnabledFlag(t *testing.T) {
 	for _, tc := range []struct {
@@ -228,5 +228,24 @@ func TestSendingQueueEnabledFlag(t *testing.T) {
 				t.Errorf("sending_queue present after decode = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestHumanBytes(t *testing.T) {
+	for _, tc := range []struct {
+		in   int64
+		want string
+	}{
+		{0, "0 B"},
+		{512, "512 B"},
+		{1 << 10, "1 KiB"},
+		{(1 << 10) + 512, "1 KiB"},
+		{100 << 20, "100 MiB"},
+		{1610612736, "1 GiB"},
+		{1000000, "976 KiB"},
+	} {
+		if got := humanBytes(tc.in); got != tc.want {
+			t.Errorf("humanBytes(%d) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }
